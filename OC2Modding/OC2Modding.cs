@@ -18,7 +18,8 @@ namespace OC2Modding
 
             /* Initialize Configuration */
             OC2Config.Awake();
-            if (OC2Config.Config.DisableAllMods) {
+            if (OC2Config.Config.DisableAllMods)
+            {
                 OC2Modding.Log.LogInfo($"All mods DISABLED!");
                 return;
             }
@@ -36,11 +37,11 @@ namespace OC2Modding
             OnLevelCompleted.Awake();
             LevelProgression.Awake();
             CustomLevelOrder.Awake();
-            
+
             // Visual Mods
             LeaderboardMod.Awake();
             DisplayFPS.Awake();
-            
+
             // Gameplay Mods
             FixBugs.Awake();
             UnlockAllChefs.Awake();
@@ -60,12 +61,20 @@ namespace OC2Modding
             DeathLinkImplementation.Awake();
             FixedRNG.Awake();
 
+            // RL tooling
+            RLInput.Awake();
+
             DisplayModsOnResultsScreen.Awake();
         }
 
         private void Update()
         {
             if (OC2Config.Config.DisableAllMods) return;
+            SnapshotRecorder.Update();
+            ChefStatusLog.Update();
+            FreezeToggle.Update();
+            RLInput.Update();
+
             OC2Config.Update();
             OC2ModdingCache.Update();
             LeaderboardMod.Update();
@@ -94,6 +103,7 @@ namespace OC2Modding
             ArchipelagoLoginGUI.OnGUI();
             ArchipelagoCommandGUI.OnGUI();
             FixedRNG.OnGUI();
+            SnapshotRecorder.OnGUI();
         }
     }
 }
