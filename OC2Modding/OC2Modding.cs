@@ -59,6 +59,7 @@ namespace OC2Modding
             ServerTickRate.Awake();
             DeathLinkImplementation.Awake();
             FixedRNG.Awake();
+            RLInput.Awake();
 
             DisplayModsOnResultsScreen.Awake();
         }
@@ -78,6 +79,7 @@ namespace OC2Modding
             ArchipelagoLoginGUI.Update();
             DeathLinkImplementation.Update();
             FixedRNG.Update();
+            RLInput.Update();
             StateSnapshot.Update();
         }
 

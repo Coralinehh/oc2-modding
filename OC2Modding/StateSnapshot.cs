@@ -339,6 +339,20 @@ namespace OC2Modding
                         chef["velocity"] = Vec(controls.Motion.GetVelocity());
                     }
                     ReadInteractionTargets(chef, impl, controls, chefPos);
+
+                    // The action RL was injecting at capture time (RLInput), for checking its effect
+                    var rl = RLInput.GetInput(controls);
+                    if (rl != null)
+                    {
+                        chef["rlInput"] = new Dictionary<string, object>
+                        {
+                            { "driving", RLInput.Driving },
+                            { "direction", rl.Direction },
+                            { "j", rl.J },
+                            { "k", rl.K },
+                            { "l", rl.L },
+                        };
+                    }
                 }
 
                 chefs.Add(new KeyValuePair<int, object>(playerId, chef));
