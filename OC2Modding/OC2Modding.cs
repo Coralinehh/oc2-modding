@@ -61,6 +61,7 @@ namespace OC2Modding
             FixedRNG.Awake();
             RLInput.Awake();
             RLLevel.Awake();
+            RLBridge.Awake();
 
             DisplayModsOnResultsScreen.Awake();
         }
@@ -83,6 +84,12 @@ namespace OC2Modding
             RLInput.Update();
             RLLevel.Update();
             StateSnapshot.Update();
+        }
+
+        private void LateUpdate()
+        {
+            if (OC2Config.Config.DisableAllMods) return;
+            RLBridge.LateUpdate();
         }
 
         private void FixedUpdate()

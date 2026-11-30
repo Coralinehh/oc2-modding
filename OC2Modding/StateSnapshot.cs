@@ -112,11 +112,44 @@ namespace OC2Modding
          */
         public static bool Capture(string dir)
         {
-            // Not in a level (menu, loading screen), or not the host: nothing to capture
+            Dictionary<string, object> snap = Build();
+            if (snap == null)
+            {
+                return false;
+            }
+            var errors = (List<string>)snap["errors"];
+
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string fileName = "snapshot_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json";
+                File.WriteAllText(Path.Combine(dir, fileName), JsonConvert.SerializeObject(snap, Formatting.None));
+
+                if (errors.Count > 0)
+                {
+                    OC2Modding.Log.LogWarning($"State snapshot {fileName} has {errors.Count} errors: {string.Join("; ", errors.ToArray())}");
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                OC2Modding.Log.LogError($"Failed to write state snapshot:\n{e}");
+                GameLog.LogMessage("Snapshot failed, see BepInEx log");
+                autoCapture = false; // don't keep failing every 0.5 s
+                return false;
+            }
+        }
+
+        /*
+         * Builds one snapshot (the JSON object the encoder reads). Returns null when not in a
+         * level (menu, loading screen), or not the host. Section failures go to "errors".
+         */
+        public static Dictionary<string, object> Build()
+        {
             ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
             if (flow == null)
             {
-                return false;
+                return null;
             }
             ServerTeamMonitor monitor = flow.GetMonitorForTeam(TeamID.One);
 
@@ -139,26 +172,7 @@ namespace OC2Modding
             Section(snap, errors, "items",        () => ReadItems());
 
             snap["errors"] = errors;
-
-            try
-            {
-                Directory.CreateDirectory(dir);
-                string fileName = "snapshot_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json";
-                File.WriteAllText(Path.Combine(dir, fileName), JsonConvert.SerializeObject(snap, Formatting.None));
-
-                if (errors.Count > 0)
-                {
-                    OC2Modding.Log.LogWarning($"State snapshot {fileName} has {errors.Count} errors: {string.Join("; ", errors.ToArray())}");
-                }
-                return true;
-            }
-            catch (Exception e)
-            {
-                OC2Modding.Log.LogError($"Failed to write state snapshot:\n{e}");
-                GameLog.LogMessage("Snapshot failed, see BepInEx log");
-                autoCapture = false; // don't keep failing every 0.5 s
-                return false;
-            }
+            return snap;
         }
 
         /* ---------- Sections ---------- */

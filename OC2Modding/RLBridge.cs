@@ -1,0 +1,383 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+namespace OC2Modding
+{
+    /*
+     * Lockstep bridge to the Python RL environment (rl/src/oc2rl/env.py).
+     *
+     * Listens on 127.0.0.1:<port> (env var OC2RL_PORT, default 15777). While a client is connected:
+     *   - every frame lasts exactly 1/60 s of game time (Time.captureFramerate), however long it
+     *     really takes, with vsync and the frame cap off: game time depends only on frame count,
+     *     and the game runs as fast as it can render
+     *   - at each step boundary (in LateUpdate, after the frame's game logic) the main thread
+     *     sends the state and blocks until the next command: the whole game is frozen while
+     *     Python thinks, and nothing is skipped or caught up afterwards
+     *
+     * Messages both ways: 4-byte little-endian length + UTF-8 JSON.
+     *   Python -> game
+     *     {"cmd":"reset","level":2}      load level 2 (null: restart current), reply once the round is live
+     *     {"cmd":"step","actions":[[dir,j,k,l],...],"frames":6}   set actions, run frames, reply
+     *     {"cmd":"state"}                reply with the current state, no time passes
+     *     {"cmd":"close"}                disconnect (game back to normal)
+     *   game -> Python
+     *     {"type":"state","reason":...,"step":n,"frame":f,"time":t,"inRound":b,"done":b,"chefs":n,"snapshot":{...}}
+     *     {"type":"error","message":...}
+     *
+     * Actions take effect from the next frame's input read, so every step has the same one-frame latency.
+     */
+    public static class RLBridge
+    {
+        public const int DefaultPort = 15777;
+        public const int FrameRate = 60;
+        private const int DefaultFramesPerStep = 6;
+        private const float ResetTimeout = 120f; // real seconds
+        private const int MaxMessageBytes = 16 * 1024 * 1024;
+
+        private enum Phase { AwaitCommand, Stepping, Resetting }
+
+        /* Accept thread -> main thread hand-off */
+        private static readonly object sync = new object();
+        private static TcpClient pendingClient;
+
+        private static TcpClient client;
+        private static NetworkStream stream;
+        private static Phase phase;
+        private static int framesLeft;
+        private static int stepCount;
+
+        private static int resetOldFlowId;
+        private static float resetStart;
+
+        /* Settings restored on disconnect */
+        private static int savedCaptureFramerate;
+        private static int savedVSync;
+        private static int savedTargetFrameRate;
+        private static bool savedRunInBackground;
+
+        public static bool Active
+        {
+            get { return client != null; }
+        }
+
+        public static void Awake()
+        {
+            int port = DefaultPort;
+            string env = Environment.GetEnvironmentVariable("OC2RL_PORT");
+            if (!string.IsNullOrEmpty(env) && !int.TryParse(env, out port))
+            {
+                OC2Modding.Log.LogError($"RLBridge: bad OC2RL_PORT '{env}', using {DefaultPort}");
+                port = DefaultPort;
+            }
+
+            TcpListener listener;
+            try
+            {
+                listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+            }
+            catch (Exception e)
+            {
+                OC2Modding.Log.LogError($"RLBridge: cannot listen on port {port}: {e.Message}");
+                return;
+            }
+
+            var thread = new Thread(() => AcceptLoop(listener)) { IsBackground = true, Name = "RLBridge accept" };
+            thread.Start();
+            OC2Modding.Log.LogInfo($"RLBridge listening on 127.0.0.1:{port}");
+        }
+
+        private static void AcceptLoop(TcpListener listener)
+        {
+            while (true)
+            {
+                try
+                {
+                    TcpClient c = listener.AcceptTcpClient();
+                    c.NoDelay = true;
+                    lock (sync)
+                    {
+                        if (pendingClient != null)
+                        {
+                            pendingClient.Close();
+                        }
+                        pendingClient = c;
+                    }
+                }
+                catch (Exception e)
+                {
+                    OC2Modding.Log.LogError($"RLBridge accept failed: {e.Message}");
+                    Thread.Sleep(1000);
+                }
+            }
+        }
+
+        /* Called from the plugin's LateUpdate: after this frame's game logic has run */
+        public static void LateUpdate()
+        {
+            TakePendingClient();
+            if (client == null)
+            {
+                return;
+            }
+
+            try
+            {
+                switch (phase)
+                {
+                    case Phase.Stepping:
+                        if (--framesLeft > 0)
+                        {
+                            return;
+                        }
+                        stepCount++;
+                        SendState("step");
+                        phase = Phase.AwaitCommand;
+                        break;
+
+                    case Phase.Resetting:
+                        if (!ResetReady())
+                        {
+                            if (Time.realtimeSinceStartup - resetStart > ResetTimeout)
+                            {
+                                Send(Error($"reset timed out after {ResetTimeout}s"));
+                                phase = Phase.AwaitCommand;
+                                break;
+                            }
+                            return;
+                        }
+                        stepCount = 0;
+                        SendState("reset");
+                        phase = Phase.AwaitCommand;
+                        break;
+                }
+
+                if (phase == Phase.AwaitCommand)
+                {
+                    HandleCommands(); // blocks until a command that lets time run
+                }
+            }
+            catch (Exception e)
+            {
+                OC2Modding.Log.LogWarning($"RLBridge: connection ended ({e.GetType().Name}: {e.Message})");
+                Disconnect();
+            }
+        }
+
+        /* ---------- Commands ---------- */
+
+        private static void HandleCommands()
+        {
+            while (client != null)
+            {
+                JObject msg = Receive();
+                string cmd = (string)msg["cmd"];
+                switch (cmd)
+                {
+                    case "step":
+                        ApplyActions(msg["actions"] as JArray);
+                        int frames = msg["frames"] != null && msg["frames"].Type == JTokenType.Integer ? (int)msg["frames"] : DefaultFramesPerStep;
+                        framesLeft = Math.Max(1, frames);
+                        phase = Phase.Stepping;
+                        return;
+
+                    case "reset":
+                        if (StartReset(msg["level"]))
+                        {
+                            return;
+                        }
+                        break; // error already sent, wait for the next command
+
+                    case "state":
+                        SendState("state");
+                        break;
+
+                    case "close":
+                        Disconnect();
+                        return;
+
+                    default:
+                        Send(Error($"unknown cmd '{cmd}'"));
+                        break;
+                }
+            }
+        }
+
+        private static void ApplyActions(JArray actions)
+        {
+            if (actions == null)
+            {
+                return;
+            }
+            for (int i = 0; i < actions.Count; i++)
+            {
+                var a = actions[i] as JArray;
+                if (a == null || a.Count < 4)
+                {
+                    continue;
+                }
+                RLInput.SetAction(i, (int)a[0], (int)a[1] != 0, (int)a[2] != 0, (int)a[3] != 0);
+            }
+        }
+
+        private static bool StartReset(JToken level)
+        {
+            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
+            resetOldFlowId = flow != null ? flow.GetInstanceID() : 0;
+
+            RLInput.ClearAll();
+            bool ok = (level == null || level.Type == JTokenType.Null) ? RLLevel.Restart() : RLLevel.Load((int)level);
+            if (!ok)
+            {
+                Send(Error("level load refused (see the in-game log)"));
+                return false;
+            }
+            resetStart = Time.realtimeSinceStartup;
+            phase = Phase.Resetting;
+            return true;
+        }
+
+        /* The new level's round is running and every local chef has merged inputs */
+        private static bool ResetReady()
+        {
+            if (LoadingScreenFlow.IsLoading)
+            {
+                return false;
+            }
+            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
+            return flow != null
+                && flow.GetInstanceID() != resetOldFlowId
+                && flow.InRound
+                && RLInput.ChefsInOrder().Count >= OC2Helpers.GetCurrentPlayerCount();
+        }
+
+        /* ---------- Messages ---------- */
+
+        private static void SendState(string reason)
+        {
+            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
+            bool inRound = flow != null && flow.InRound;
+            Send(new Dictionary<string, object>
+            {
+                { "type", "state" },
+                { "reason", reason },
+                { "step", stepCount },
+                { "frame", Time.frameCount },
+                { "time", Time.time },
+                { "inRound", inRound },
+                { "done", !inRound },
+                { "chefs", RLInput.ChefsInOrder().Count },
+                { "snapshot", StateSnapshot.Build() },
+            });
+        }
+
+        private static Dictionary<string, object> Error(string message)
+        {
+            OC2Modding.Log.LogWarning($"RLBridge: {message}");
+            return new Dictionary<string, object> { { "type", "error" }, { "message", message } };
+        }
+
+        private static void Send(object obj)
+        {
+            byte[] body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(obj, Formatting.None));
+            byte[] header = BitConverter.GetBytes(body.Length); // little-endian on x86/x64
+            stream.Write(header, 0, 4);
+            stream.Write(body, 0, body.Length);
+        }
+
+        private static JObject Receive()
+        {
+            int length = BitConverter.ToInt32(ReadExact(4), 0);
+            if (length < 0 || length > MaxMessageBytes)
+            {
+                throw new IOException($"bad message length {length}");
+            }
+            return JObject.Parse(Encoding.UTF8.GetString(ReadExact(length)));
+        }
+
+        private static byte[] ReadExact(int count)
+        {
+            var buffer = new byte[count];
+            int read = 0;
+            while (read < count)
+            {
+                int n = stream.Read(buffer, read, count - read); // blocks the main thread: lockstep
+                if (n <= 0)
+                {
+                    throw new IOException("client closed the connection");
+                }
+                read += n;
+            }
+            return buffer;
+        }
+
+        /* ---------- Connection ---------- */
+
+        private static void TakePendingClient()
+        {
+            TcpClient c;
+            lock (sync)
+            {
+                c = pendingClient;
+                pendingClient = null;
+            }
+            if (c == null)
+            {
+                return;
+            }
+            if (client != null)
+            {
+                Disconnect();
+            }
+
+            client = c;
+            stream = c.GetStream();
+            phase = Phase.AwaitCommand;
+            stepCount = 0;
+
+            savedCaptureFramerate = Time.captureFramerate;
+            savedVSync = QualitySettings.vSyncCount;
+            savedTargetFrameRate = Application.targetFrameRate;
+            savedRunInBackground = Application.runInBackground;
+            Time.captureFramerate = FrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            Application.runInBackground = true;
+
+            GameLog.LogMessage("RL bridge: Python connected, lockstep ON");
+        }
+
+        private static void Disconnect()
+        {
+            if (client == null)
+            {
+                return;
+            }
+            try
+            {
+                client.Close();
+            }
+            catch (Exception)
+            {
+            }
+            client = null;
+            stream = null;
+
+            RLInput.ClearAll();
+            Time.captureFramerate = savedCaptureFramerate;
+            QualitySettings.vSyncCount = savedVSync;
+            Application.targetFrameRate = savedTargetFrameRate;
+            Application.runInBackground = savedRunInBackground;
+
+            GameLog.LogMessage("RL bridge: disconnected, lockstep OFF");
+        }
+    }
+}

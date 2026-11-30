@@ -92,7 +92,7 @@ namespace OC2Modding
                 }
             }
 
-            if (driving)
+            if (driving && !RLBridge.Active)
             {
                 RunTestScript();
             }
