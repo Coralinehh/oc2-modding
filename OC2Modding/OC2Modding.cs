@@ -60,6 +60,7 @@ namespace OC2Modding
             DeathLinkImplementation.Awake();
             FixedRNG.Awake();
             RLInput.Awake();
+            RLLevel.Awake();
 
             DisplayModsOnResultsScreen.Awake();
         }
@@ -80,6 +81,7 @@ namespace OC2Modding
             DeathLinkImplementation.Update();
             FixedRNG.Update();
             RLInput.Update();
+            RLLevel.Update();
             StateSnapshot.Update();
         }
 
