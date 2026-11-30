@@ -11,9 +11,10 @@ using UnityEngine;
 namespace OC2Modding
 {
     /*
-     * Press F12 during a level to capture one snapshot of game state and write it to
-     * <persistentDataPath>/OC2Modding/snapshots/*.json. Used to explore what the RL
-     * observation (doc/rl_obs_encoding.zh-CN.md) can read from the game.
+     * Press F12 to start / stop auto capture: while on, one snapshot of game state is written
+     * every 0.5 s (real time) to <persistentDataPath>/OC2Modding/snapshots/auto_<start time>/,
+     * skipping menus and loading screens. Feeds the RL observation encoder (rl/) and its
+     * tests; see doc/rl_obs_encoding.zh-CN.md.
      *
      * Reads server-side objects, so it only works on the host (always true in local play).
      * Private field names were verified against lib/Assembly-CSharp.dll.
@@ -58,16 +59,67 @@ namespace OC2Modding
         private static readonly FieldInfo f_aimingThrow      = AccessTools.Field(typeof(ClientPlayerControlsImpl_Default), "m_aimingThrow");
         private static readonly FieldInfo f_iCarrier        = AccessTools.Field(typeof(ClientPlayerControlsImpl_Default), "m_iCarrier");
 
+        /* F12 toggles auto capture: one snapshot every AutoInterval seconds (real time) */
+        private const float AutoInterval = 0.5f;
+        private static bool autoCapture = false;
+        private static float nextCaptureTime = 0f;
+        private static string sessionDir = null;
+        private static int sessionCount = 0;
+
+        private static string SnapshotRoot
+        {
+            get { return Application.persistentDataPath + "/OC2Modding/snapshots"; }
+        }
+
         public static void Update()
         {
             if (Input.GetKeyDown(SnapshotKey))
             {
-                Capture();
+                autoCapture = !autoCapture;
+                if (autoCapture)
+                {
+                    sessionDir = SnapshotRoot + "/auto_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                    sessionCount = 0;
+                    nextCaptureTime = Time.unscaledTime;
+                    GameLog.LogMessage($"Auto snapshot ON (every {AutoInterval}s)");
+                    OC2Modding.Log.LogInfo($"Auto snapshots go to '{sessionDir}'");
+                }
+                else
+                {
+                    GameLog.LogMessage($"Auto snapshot OFF: {sessionCount} saved");
+                }
+            }
+
+            if (autoCapture && Time.unscaledTime >= nextCaptureTime)
+            {
+                // Keep a steady cadence; if a frame hitch made us fall behind, resync instead of bursting
+                nextCaptureTime += AutoInterval;
+                if (nextCaptureTime < Time.unscaledTime)
+                {
+                    nextCaptureTime = Time.unscaledTime + AutoInterval;
+                }
+
+                if (Capture(sessionDir))
+                {
+                    sessionCount++;
+                }
             }
         }
 
-        public static void Capture()
+        /*
+         * Writes one snapshot into dir. Returns false (and writes nothing) when not in a level,
+         * so menus and loading screens are skipped.
+         */
+        public static bool Capture(string dir)
         {
+            // Not in a level (menu, loading screen), or not the host: nothing to capture
+            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
+            if (flow == null)
+            {
+                return false;
+            }
+            ServerTeamMonitor monitor = flow.GetMonitorForTeam(TeamID.One);
+
             var snap = new Dictionary<string, object>();
             var errors = new List<string>();
 
@@ -75,9 +127,6 @@ namespace OC2Modding
             snap["unityTime"] = R(Time.time);
             snap["frame"] = Time.frameCount;
             snap["isHost"] = OC2Helpers.IsHostPlayer();
-
-            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
-            ServerTeamMonitor monitor = flow == null ? null : flow.GetMonitorForTeam(TeamID.One);
 
             Section(snap, errors, "level",        () => ReadLevel());
             Section(snap, errors, "flow",         () => ReadFlow(flow));
@@ -89,27 +138,26 @@ namespace OC2Modding
             Section(snap, errors, "washing",      () => ReadWashing());
             Section(snap, errors, "items",        () => ReadItems());
 
-            if (flow == null)
-            {
-                errors.Add("No ServerKitchenFlowControllerBase found (not in a level, or not the host)");
-            }
             snap["errors"] = errors;
 
             try
             {
-                string dir = Application.persistentDataPath + "/OC2Modding/snapshots";
                 Directory.CreateDirectory(dir);
                 string fileName = "snapshot_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json";
-                string path = Path.Combine(dir, fileName);
-                File.WriteAllText(path, JsonConvert.SerializeObject(snap, Formatting.Indented));
+                File.WriteAllText(Path.Combine(dir, fileName), JsonConvert.SerializeObject(snap, Formatting.None));
 
-                OC2Modding.Log.LogInfo($"State snapshot written to '{path}'");
-                GameLog.LogMessage($"Snapshot saved: {fileName}" + (errors.Count > 0 ? $" ({errors.Count} errors)" : ""));
+                if (errors.Count > 0)
+                {
+                    OC2Modding.Log.LogWarning($"State snapshot {fileName} has {errors.Count} errors: {string.Join("; ", errors.ToArray())}");
+                }
+                return true;
             }
             catch (Exception e)
             {
                 OC2Modding.Log.LogError($"Failed to write state snapshot:\n{e}");
                 GameLog.LogMessage("Snapshot failed, see BepInEx log");
+                autoCapture = false; // don't keep failing every 0.5 s
+                return false;
             }
         }
 
