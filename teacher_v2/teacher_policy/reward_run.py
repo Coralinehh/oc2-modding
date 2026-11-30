@@ -39,7 +39,7 @@ def main():
     p.add_argument("--out",required=True,type=Path);p.add_argument("--checkpoint",type=Path)
     p.add_argument("--preflight-report",type=Path)
     p.add_argument("--rollouts",type=int,default=1)
-    p.add_argument("--reward-mode",choices=["stage_shaping_v1","score_delta"],required=True)
+    p.add_argument("--reward-mode",choices=["stage_shaping_v1","score_delta","potential_shaping_v1"],required=True)
     p.add_argument("--fine-tune",type=Path)
     args=p.parse_args()
     from reward_shadow.contract import Contract
@@ -56,6 +56,8 @@ def main():
                 seed=args.seed,gamma=.99,gae_lambda=.95,clip_range=.2,n_steps=2048,batch_size=256,n_epochs=10,
                 learning_rate=.0003,ent_coef=.01,vf_coef=.5,max_grad_norm=.5,adam_eps=1e-5,
                 decision_seconds=.2,d_model=128,heads=4,layers=2,ff=256,dropout=0)
+    if contract.mode=="potential_shaping_v1" and config["gamma"]!=contract.weights["gamma"]:
+        raise ValueError("PPO gamma differs from shaping gamma")
     config.update(reward_config=contract.config,reward_hash=contract.digest)
     (args.out/"config.json").write_text(json.dumps(config,indent=2))
     random.seed(args.seed);np.random.seed(args.seed);torch.manual_seed(args.seed)
@@ -109,6 +111,16 @@ def main():
                 for group in ("stage_reward","stage_count"):
                     for stage in contract.weights:totals[group+"/"+stage]+=i[group].get(stage,0)
                 for key in ("wrong_deliveries","expired_orders","budget_blocked"):totals["game/"+key]+=i[key]
+            elif contract.mode=="potential_shaping_v1":
+                from potential_shaping_v1 import evaluate, boundary
+                ref=boundary(evaluate(obs),evaluate(nx),i["native_score_delta"],alpha=contract.weights["alpha"],
+                             gamma=config["gamma"],terminated=t,truncated=c)
+                if ref.keys()!=i["pbrs"].keys() or any(not np.isclose(v,i["pbrs"][k],rtol=0,atol=1e-7) for k,v in ref.items()):
+                    raise ValueError("Remote PBRS does not match policy observations")
+                if not np.isclose(r,ref["training_reward"],rtol=0,atol=1e-7):raise ValueError("Remote reward mismatch")
+                if tb:
+                    for key,value in ref.items():tb.add_scalar("pbrs/"+key,value,start_step+n)
+                    tb.add_scalar("env/potential_seconds",i["potential_seconds"],start_step+n)
             elif r!=i["native_score_delta"]:raise ValueError("Score reward mismatch")
             if i["requested_game_seconds"]!=.2 or not np.isfinite(i["actual_game_seconds"]) or i["actual_game_seconds"]<0:raise ValueError("Invalid game time window")
             if not t:windows.append(i["actual_game_seconds"])
@@ -138,6 +150,12 @@ def main():
                 v=v.float();nv=nv.float()
                 nv[:-1]=torch.where(t[:-1]|c[:-1],nv[:-1],v[1:])
                 adv,ret=advantages(r.float(),v,nv,t,c)
+                for name,values in (("advantage",adv),("return",ret)):
+                    if not torch.isfinite(values).all():raise ValueError("Nonfinite "+name)
+                    report[name+"_mean"]=values.mean().item()
+                    report[name+"_std"]=values.std().item()
+                    report[name+"_min"]=values.min().item()
+                    report[name+"_max"]=values.max().item()
                 before=[z.detach().clone() for z in model.parameters()]
                 sync=time.perf_counter()
                 metrics=update(model,opt,data,a,lp.float(),adv,ret)
@@ -153,6 +171,12 @@ def main():
                     x=tensors(obs,device);out=again(x)
                     torch.testing.assert_close(out[0],model(x)[0])
                     act=joint(out[0],x["chef_mask"])[0][0].cpu().numpy()
+            _,post_reward,post_term,post_cut,post_info=env.step(act)
+            if post_cut or info["episode_id"]!=post_info["episode_id"] or post_info["step_id"]!=info["step_id"]+1:
+                raise RuntimeError("Checkpoint inference receipt mismatch")
+            report["reloaded_inference"]=dict(action=act.tolist(),reward=post_reward,terminated=post_term,
+                actual_game_seconds=post_info["actual_game_seconds"],snapshot_id=post_info["snapshot_id"])
+
             for k,v in report.items():
                 if type(v) in (int,float):tb.add_scalar(k,v,start_step+n)
             for k,v in totals.items():tb.add_scalar(k,v,start_step+n)

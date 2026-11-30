@@ -12,7 +12,7 @@ from reward_shadow.contract import Contract
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--reward-mode",choices=["score_delta","stage_shaping_v1"],required=True)
+    parser.add_argument("--reward-mode",choices=["score_delta","stage_shaping_v1","potential_shaping_v1"],required=True)
     parser.add_argument("--preflight-report",type=Path,required=True)
     parser.add_argument("--port",type=int,default=18767)
     parser.add_argument("--total-timesteps",type=int,default=2048)
@@ -53,6 +53,8 @@ def main():
         report=json.loads((out/"report.json").read_text())
         if not report["passed"] or report["reward_hash"]!=contract.digest:
             raise RuntimeError("Incomplete update")
+        if report["steps"]!=2048 or report["optimizer_steps"]!=80 or not report.get("reloaded_inference"):
+            raise RuntimeError("Checkpoint verification incomplete")
         state.update(steps=state["steps"]+report["steps"],checkpoint=str(out/"teacher.pt"))
         commit(state)
         checkpoint=Path(state["checkpoint"])

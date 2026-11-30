@@ -15,6 +15,11 @@ class Contract:
 
     @classmethod
     def load(cls, mode):
+        if mode=="potential_shaping_v1":
+            from potential_shaping_v1.reward import CFG
+            if CFG["mode"]!=mode or CFG["alpha"]!=5 or CFG["gamma"]!=.99:
+                raise ValueError("PBRS experiment configuration mismatch")
+            return cls(mode,dict(CFG))
         if mode not in ("score_delta","stage_shaping_v1"):
             raise ValueError("Unknown reward mode")
         root=Path(__file__).parent

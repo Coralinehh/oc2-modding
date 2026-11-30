@@ -156,6 +156,20 @@ class LocalEnv(gym.Env):
                     receipt=self.ledger.apply(self.index,batch,menu)
                     training_reward=receipt["training_reward"]
                     info.update(contract.metrics(batch,receipt))
+            if contract.mode=="potential_shaping_v1":
+                from time import perf_counter
+                from potential_shaping_v1 import Episode
+                started=perf_counter()
+                if op=="restart":
+                    self.pbrs=Episode()
+                    self.pbrs.reset(ep,sid,obs)
+                    info["initial_phi"]=self.pbrs.state["phi"]
+                else:
+                    values=self.pbrs.advance(ep,self.index,self.pbrs.snapshot,sid,obs,result["reward"],
+                        terminated=terminal,truncated=cut,alpha=contract.weights["alpha"],gamma=contract.weights["gamma"])
+                    training_reward=values["training_reward"]
+                    info["pbrs"]=values
+                info["potential_seconds"]=perf_counter()-started
             info["training_reward"]=training_reward
             if self.training:
                 self.training.accepted(op,info,result["reward"],terminal,cut)
