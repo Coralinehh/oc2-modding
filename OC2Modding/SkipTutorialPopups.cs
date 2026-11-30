@@ -19,7 +19,8 @@ namespace OC2Modding
         [HarmonyPrefix]
         private static bool TutorialDismissRoutine(ref IEnumerator __result)
         {
-            if (!OC2Config.Config.SkipTutorialPopups)
+            // Always skipped while the RL bridge drives the game: nobody is there to hold the button
+            if (!OC2Config.Config.SkipTutorialPopups && !RLBridge.Active)
             {
                 return true;
             }
