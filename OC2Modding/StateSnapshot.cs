@@ -50,6 +50,7 @@ namespace OC2Modding
         private static readonly FieldInfo f_fireStrength     = AccessTools.Field(typeof(ServerFlammable), "m_fireStrength");
         /* Items */
         private static readonly FieldInfo f_ingredientNode   = AccessTools.Field(typeof(IngredientPropertiesComponent), "m_ingredientOrderNode");
+        private static readonly FieldInfo f_stackItems       = AccessTools.Field(typeof(ServerStack), "m_stackItems");
 
         /* Chefs */
         private static readonly FieldInfo f_controlsPlayer   = AccessTools.Field(typeof(ClientPlayerControlsImpl_Default), "m_controlsPlayer");
@@ -464,6 +465,7 @@ namespace OC2Modding
                 list.Add(new Dictionary<string, object>
                 {
                     { "object", sink.gameObject.name },
+                    { "entityId", EntityId(sink.gameObject) },
                     { "pos", Pos(sink) },
                     { "plateCount", Get<int>(f_washPlateCount, sink) },
                     { "cleaningTimer", R(Get<float>(f_cleaningTimer, sink)) },
@@ -946,6 +948,26 @@ namespace OC2Modding
                 d["stackSize"] = stack.GetSize();
             }
 
+            // The plates in a stack are real objects attached to it (bottom -> top). Food put on
+            // a stack goes onto its top plate, so the encoder needs to know which items they are.
+            var serverStack = go.GetComponent<ServerStack>();
+            if (serverStack != null)
+            {
+                var members = Get<List<GameObject>>(f_stackItems, serverStack);
+                var ids = new List<long>();
+                if (members != null)
+                {
+                    foreach (var member in members)
+                    {
+                        if (member != null)
+                        {
+                            ids.Add(EntityId(member));
+                        }
+                    }
+                }
+                d["stackItems"] = ids;
+            }
+
             /* Processing state carried by the item itself */
             var cooking = go.GetComponent<ServerCookingHandler>();
             if (cooking != null)
@@ -956,6 +978,9 @@ namespace OC2Modding
                     { "state", data == null ? null : data.m_cookingState.ToString() },
                     { "progress", R(cooking.GetCookingProgress()) },
                     { "cookingTime", R(cooking.AccessCookingTime) },
+                    // Pot and fryer basket carry identical components; this tells them apart
+                    // ("Pot" / "DeepFatFryer", same name as the cooked wrapper on a plate)
+                    { "cookingType", NameOf(cooking.AccessCookingType) },
                 };
             }
 
