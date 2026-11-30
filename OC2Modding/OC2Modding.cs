@@ -78,6 +78,7 @@ namespace OC2Modding
             ArchipelagoLoginGUI.Update();
             DeathLinkImplementation.Update();
             FixedRNG.Update();
+            StateSnapshot.Update();
         }
 
         private void FixedUpdate()
