@@ -87,4 +87,4 @@ CUDA_VISIBLE_DEVICES="" PYTHONPATH=.:reward_shadow python -m unittest encoding_v
 
 发布候选已通过上述 20 项测试及 Windows 插件离线编译。PBRS 匹配测试含 350 组独立穷举对照。实际训练实现另已在 Windows Story 1-2 核对烧焦、起火、灭火和清理，A6000 完成 606 步自然终止预检。PBRS 从已完成 12,288 步的阶段奖励模型继承权重，首轮 2,048 步和 80 次更新通过，Checkpoint 已重新加载并执行真实动作。该轮完整结束的三局均为 0 单。完整训练效果待评估。发布整理期间未另起实机训练。
 
-???????? PyTorch 2.4.1?CUDA 12.1??PyTorch 1.12.1 ? Checkpoint ????????????? weights_only ????????????
+建议使用已验证的 PyTorch 2.4.1（CUDA 12.1）。PyTorch 1.12.1 的 Checkpoint 加载接口不支持本项目使用的 weights_only 参数，不能完成恢复测试。
