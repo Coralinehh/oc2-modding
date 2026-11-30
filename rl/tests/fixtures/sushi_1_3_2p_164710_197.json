@@ -1,0 +1,1734 @@
+{
+  "capturedAt": "2026-11-30 16:47:10.188",
+  "unityTime": 136.04,
+  "frame": 49964,
+  "isHost": true,
+  "level": {
+    "levelConfig": "Sushi_1_3_2P",
+    "name": "Story 1-3",
+    "dlc": -1,
+    "levelId": 3,
+    "gameMode": "Survival",
+    "playerCount": 2,
+    "starScores": [
+      40,
+      160,
+      320,
+      1250
+    ]
+  },
+  "flow": {
+    "controller": "ServerCampaignFlowController",
+    "inRound": true,
+    "paused": false,
+    "roundTimerType": "ServerModifiableRoundTimer",
+    "timerValue": 154.008,
+    "timeLimit": 180.0,
+    "timeRemaining": 154.008,
+    "timeElapsed": 25.992
+  },
+  "score": {
+    "total": 0,
+    "base": 0,
+    "tips": 0,
+    "multiplier": 0,
+    "combo": 0,
+    "comboMaintained": true,
+    "expireDeductions": 0,
+    "deliveries": 0
+  },
+  "orders": {
+    "maxOrders": 5,
+    "timerUntilOrder": 4.026,
+    "comboIndex": 0,
+    "comboTargetIndex": 0,
+    "active": [
+      {
+        "index": 0,
+        "id": 1,
+        "recipe": "Sushi_PlainPrawn",
+        "recipeUid": 32748,
+        "contents": [
+          "SushiPrawn"
+        ],
+        "optional": [],
+        "baseScore": 20,
+        "remaining": 104.013,
+        "lifetime": 130.0,
+        "remainingRatio": 0.8,
+        "comboTarget": true
+      },
+      {
+        "index": 1,
+        "id": 2,
+        "recipe": "Sushi_Cucumber",
+        "recipeUid": 18560,
+        "contents": [
+          "Seaweed",
+          "Pot[Cooked](SushiRice)",
+          "Cucumber"
+        ],
+        "optional": [],
+        "baseScore": 60,
+        "remaining": 104.026,
+        "lifetime": 130.0,
+        "remainingRatio": 0.8,
+        "comboTarget": false
+      },
+      {
+        "index": 2,
+        "id": 3,
+        "recipe": "Sushi_PlainPrawn",
+        "recipeUid": 32748,
+        "contents": [
+          "SushiPrawn"
+        ],
+        "optional": [],
+        "baseScore": 20,
+        "remaining": 114.026,
+        "lifetime": 130.0,
+        "remainingRatio": 0.877,
+        "comboTarget": false
+      },
+      {
+        "index": 3,
+        "id": 4,
+        "recipe": "Sushi_Cucumber",
+        "recipeUid": 18560,
+        "contents": [
+          "Seaweed",
+          "Pot[Cooked](SushiRice)",
+          "Cucumber"
+        ],
+        "optional": [],
+        "baseScore": 60,
+        "remaining": 124.026,
+        "lifetime": 130.0,
+        "remainingRatio": 0.954,
+        "comboTarget": false
+      }
+    ]
+  },
+  "chefs": [
+    {
+      "player": 0,
+      "object": "Player 1",
+      "pos": [
+        0.32,
+        0.0,
+        7.018
+      ],
+      "aimingThrow": false,
+      "operating": false,
+      "operatingOn": null,
+      "facing": [
+        -0.437,
+        -0.9
+      ],
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "jAction": "place",
+      "jTarget": {
+        "object": "DispenserCrate 3 (7)",
+        "handler": "ClientAttachStation",
+        "entityId": 35,
+        "pos": [
+          -1.2,
+          0.0,
+          7.2
+        ],
+        "rel": [
+          -1.52,
+          0.182
+        ],
+        "isItem": false,
+        "isStation": true
+      },
+      "kAction": null,
+      "kTarget": null,
+      "nearby": {
+        "scanned": "DispenserCrate 3 (7)",
+        "pickupHandler": "DispenserCrate 3 (7) (ClientPickupItemSpawner)",
+        "placementHandler": "DispenserCrate 3 (7) (ClientAttachStation)",
+        "interactable": null
+      }
+    },
+    {
+      "player": 1,
+      "object": "Player 2",
+      "pos": [
+        11.396,
+        0.0,
+        7.666
+      ],
+      "aimingThrow": false,
+      "operating": false,
+      "operatingOn": null,
+      "facing": [
+        0.0,
+        -1.0
+      ],
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "jAction": null,
+      "jTarget": null,
+      "kAction": null,
+      "kTarget": null,
+      "nearby": {
+        "scanned": null,
+        "pickupHandler": null,
+        "placementHandler": null,
+        "interactable": null
+      }
+    }
+  ],
+  "grids": [
+    {
+      "index": 0,
+      "object": "GridManager",
+      "type": "QuadGridManager",
+      "cell0Pos": [
+        6.0,
+        0.0,
+        7.2
+      ],
+      "rotationY": 0.0,
+      "halfSize": [
+        7,
+        1,
+        4
+      ],
+      "cellSize": [
+        1.2,
+        1.0,
+        1.2
+      ],
+      "occupiedCells": 34,
+      "occupiedMin": [
+        -6,
+        -4
+      ],
+      "occupiedMax": [
+        7,
+        3
+      ]
+    }
+  ],
+  "stations": {
+    "count": 35,
+    "unregisteredAttachStations": [
+      "workstation_plate_station"
+    ],
+    "list": [
+      {
+        "object": "countertop_01_standard_wood (7)",
+        "kind": "Counter",
+        "entityId": 20,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          4.8
+        ],
+        "cellMin": [
+          7,
+          -2
+        ],
+        "cellMax": [
+          7,
+          -2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "equipment_plate_01 (3)",
+          "entityId": 7
+        }
+      },
+      {
+        "object": "countertop_01_standard_wood (17)",
+        "kind": "Counter",
+        "entityId": 31,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          0,
+          2
+        ],
+        "cellMax": [
+          0,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (4)",
+        "kind": "Counter",
+        "entityId": 13,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          7,
+          2
+        ],
+        "cellMax": [
+          7,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "workstation_cooker_01 (1)",
+        "kind": "Hob",
+        "entityId": 9,
+        "grid": 0,
+        "center": [
+          10.8,
+          0.0,
+          10.8
+        ],
+        "cellMin": [
+          4,
+          3
+        ],
+        "cellMax": [
+          4,
+          3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerCookingStation",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "utensil_pot_01",
+          "entityId": 1
+        }
+      },
+      {
+        "object": "countertop_01_chopping_board_wood_no_edge (2)",
+        "kind": "ChoppingBoard",
+        "entityId": 38,
+        "grid": 0,
+        "center": [
+          4.8,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -1,
+          2
+        ],
+        "cellMax": [
+          -1,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerWorkstation",
+          "ServerAnticipateInteractionHighlight",
+          "ServerChoppingStationCosmeticDecisions",
+          "ServerTabletopConveyenceReceiver",
+          "ServerInteractable"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (6)",
+        "kind": "Counter",
+        "entityId": 18,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          6.0
+        ],
+        "cellMin": [
+          7,
+          -1
+        ],
+        "cellMax": [
+          7,
+          -1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "DispenserCrate 3 (1)",
+        "kind": "Crate",
+        "entityId": 32,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          7.2
+        ],
+        "cellMin": [
+          7,
+          0
+        ],
+        "cellMax": [
+          7,
+          0
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerHandlePickupReferral",
+          "ServerAnticipateInteractionHighlight",
+          "ServerPickupItemSpawner",
+          "ServerItemCrateCosmeticDecisions"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null,
+        "dispenses": "Cucumber"
+      },
+      {
+        "object": "countertop_01_standard_wood (5)",
+        "kind": "Counter",
+        "entityId": 21,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          8.4
+        ],
+        "cellMin": [
+          7,
+          1
+        ],
+        "cellMax": [
+          7,
+          1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "equipment_plate_01 (8)",
+          "entityId": 8
+        }
+      },
+      {
+        "object": "countertop_01_standard_wood",
+        "kind": "Counter",
+        "entityId": 15,
+        "grid": 0,
+        "center": [
+          2.4,
+          0.0,
+          4.8
+        ],
+        "cellMin": [
+          -3,
+          -2
+        ],
+        "cellMax": [
+          -3,
+          -2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "DispenserCrate 3 (7)",
+        "kind": "Crate",
+        "entityId": 35,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          7.2
+        ],
+        "cellMin": [
+          -6,
+          0
+        ],
+        "cellMax": [
+          -6,
+          0
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerHandlePickupReferral",
+          "ServerAnticipateInteractionHighlight",
+          "ServerPickupItemSpawner",
+          "ServerItemCrateCosmeticDecisions"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null,
+        "dispenses": "SushiRice"
+      },
+      {
+        "object": "DispenserCrate 3 (3)",
+        "kind": "Crate",
+        "entityId": 33,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          6.0
+        ],
+        "cellMin": [
+          -6,
+          -1
+        ],
+        "cellMax": [
+          -6,
+          -1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerHandlePickupReferral",
+          "ServerAnticipateInteractionHighlight",
+          "ServerPickupItemSpawner",
+          "ServerItemCrateCosmeticDecisions"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null,
+        "dispenses": "SushiPrawn"
+      },
+      {
+        "object": "countertop_01_standard_wood (12)",
+        "kind": "Counter",
+        "entityId": 28,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          6.0
+        ],
+        "cellMin": [
+          0,
+          -1
+        ],
+        "cellMax": [
+          0,
+          -1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (3)",
+        "kind": "Counter",
+        "entityId": 26,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          3.6
+        ],
+        "cellMin": [
+          0,
+          -3
+        ],
+        "cellMax": [
+          0,
+          -3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "DryingPart",
+        "kind": "DryingRack",
+        "entityId": 43,
+        "grid": 0,
+        "center": [
+          9.6,
+          0.0,
+          2.4
+        ],
+        "cellMin": [
+          3,
+          -4
+        ],
+        "cellMax": [
+          3,
+          -4
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerPlateReturnStation",
+          "ServerHandlePlacementReferral",
+          "ServerAnticipateInteractionHighlight"
+        ],
+        "item": null
+      },
+      {
+        "object": "WashingPart",
+        "kind": "Sink",
+        "entityId": 42,
+        "grid": 0,
+        "center": [
+          10.8,
+          0.0,
+          2.4
+        ],
+        "cellMin": [
+          4,
+          -4
+        ],
+        "cellMax": [
+          4,
+          -4
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerWashingStation",
+          "ServerHandlePickupReferral",
+          "ServerAnticipateInteractionHighlight",
+          "ServerInteractable"
+        ],
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (11)",
+        "kind": "Counter",
+        "entityId": 25,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          8.4
+        ],
+        "cellMin": [
+          -6,
+          1
+        ],
+        "cellMax": [
+          -6,
+          1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (9)",
+        "kind": "Counter",
+        "entityId": 27,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          4.8
+        ],
+        "cellMin": [
+          0,
+          -2
+        ],
+        "cellMax": [
+          0,
+          -2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (14)",
+        "kind": "Counter",
+        "entityId": 22,
+        "grid": 0,
+        "center": [
+          3.6,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -2,
+          2
+        ],
+        "cellMax": [
+          -2,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (16)",
+        "kind": "Counter",
+        "entityId": 30,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          8.4
+        ],
+        "cellMin": [
+          0,
+          1
+        ],
+        "cellMax": [
+          0,
+          1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (15)",
+        "kind": "Counter",
+        "entityId": 29,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          7.2
+        ],
+        "cellMin": [
+          0,
+          0
+        ],
+        "cellMax": [
+          0,
+          0
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "DispenserCrate 3 (8)",
+        "kind": "Crate",
+        "entityId": 34,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          4.8
+        ],
+        "cellMin": [
+          -6,
+          -2
+        ],
+        "cellMax": [
+          -6,
+          -2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerHandlePickupReferral",
+          "ServerAnticipateInteractionHighlight",
+          "ServerPickupItemSpawner",
+          "ServerItemCrateCosmeticDecisions"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null,
+        "dispenses": "Seaweed"
+      },
+      {
+        "object": "countertop_01_standard_wood (10)",
+        "kind": "Counter",
+        "entityId": 14,
+        "grid": 0,
+        "center": [
+          9.6,
+          0.0,
+          10.8
+        ],
+        "cellMin": [
+          3,
+          3
+        ],
+        "cellMax": [
+          3,
+          3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "utensil_fire_extinguisher_01",
+          "entityId": 4
+        }
+      },
+      {
+        "object": "countertop_01_chopping_board_wood_no_edge (1)",
+        "kind": "ChoppingBoard",
+        "entityId": 37,
+        "grid": 0,
+        "center": [
+          2.4,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -3,
+          2
+        ],
+        "cellMax": [
+          -3,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerWorkstation",
+          "ServerAnticipateInteractionHighlight",
+          "ServerChoppingStationCosmeticDecisions",
+          "ServerTabletopConveyenceReceiver",
+          "ServerInteractable"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "workstation_cooker_01 (5)",
+        "kind": "Hob",
+        "entityId": 11,
+        "grid": 0,
+        "center": [
+          13.2,
+          0.0,
+          10.8
+        ],
+        "cellMin": [
+          6,
+          3
+        ],
+        "cellMax": [
+          6,
+          3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerCookingStation",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "utensil_pot_01 (3)",
+          "entityId": 3
+        }
+      },
+      {
+        "object": "countertop_01_standard_wood (2)",
+        "kind": "Counter",
+        "entityId": 17,
+        "grid": 0,
+        "center": [
+          2.4,
+          0.0,
+          3.6
+        ],
+        "cellMin": [
+          -3,
+          -3
+        ],
+        "cellMax": [
+          -3,
+          -3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "equipment_plate_01 (4)",
+          "entityId": 6
+        }
+      },
+      {
+        "object": "countertop_01_standard_wood (1)",
+        "kind": "Counter",
+        "entityId": 16,
+        "grid": 0,
+        "center": [
+          2.4,
+          0.0,
+          6.0
+        ],
+        "cellMin": [
+          -3,
+          -1
+        ],
+        "cellMax": [
+          -3,
+          -1
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (13)",
+        "kind": "Counter",
+        "entityId": 24,
+        "grid": 0,
+        "center": [
+          1.2,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -4,
+          2
+        ],
+        "cellMax": [
+          -4,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "countertop_01_chopping_board_wood_no_edge",
+        "kind": "ChoppingBoard",
+        "entityId": 36,
+        "grid": 0,
+        "center": [
+          0.0,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -5,
+          2
+        ],
+        "cellMax": [
+          -5,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerWorkstation",
+          "ServerAnticipateInteractionHighlight",
+          "ServerChoppingStationCosmeticDecisions",
+          "ServerTabletopConveyenceReceiver",
+          "ServerInteractable"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "workstation_bin_01",
+        "kind": "Bin",
+        "entityId": 40,
+        "grid": 0,
+        "center": [
+          6.0,
+          0.0,
+          2.4
+        ],
+        "cellMin": [
+          0,
+          -4
+        ],
+        "cellMax": [
+          0,
+          -4
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerRubbishBin",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood (8)",
+        "kind": "Counter",
+        "entityId": 19,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          3.6
+        ],
+        "cellMin": [
+          7,
+          -3
+        ],
+        "cellMax": [
+          7,
+          -3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": null
+      },
+      {
+        "object": "workstation_cooker_01 (4)",
+        "kind": "Hob",
+        "entityId": 10,
+        "grid": 0,
+        "center": [
+          12.0,
+          0.0,
+          10.8
+        ],
+        "cellMin": [
+          5,
+          3
+        ],
+        "cellMax": [
+          5,
+          3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable",
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerAnticipateInteractionHighlight",
+          "ServerCookingStation",
+          "ServerTabletopConveyenceReceiver"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0,
+        "item": {
+          "object": "utensil_pot_01 (2)",
+          "entityId": 2
+        }
+      },
+      {
+        "object": "workstation_plate_return",
+        "kind": "PlateReturn",
+        "entityId": 41,
+        "grid": 0,
+        "center": [
+          12.0,
+          0.0,
+          2.4
+        ],
+        "cellMin": [
+          5,
+          -4
+        ],
+        "cellMax": [
+          5,
+          -4
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerPlateReturnStation",
+          "ServerAnticipateInteractionHighlight"
+        ],
+        "item": null
+      },
+      {
+        "object": "countertop_01_standard_wood_corner",
+        "kind": "CornerCounter",
+        "entityId": 12,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          9.6
+        ],
+        "cellMin": [
+          -6,
+          2
+        ],
+        "cellMax": [
+          -6,
+          2
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0
+      },
+      {
+        "object": "countertop_01_standard_wood_corner (1)",
+        "kind": "CornerCounter",
+        "entityId": 23,
+        "grid": 0,
+        "center": [
+          14.4,
+          0.0,
+          10.8
+        ],
+        "cellMin": [
+          7,
+          3
+        ],
+        "cellMax": [
+          7,
+          3
+        ],
+        "width": 1,
+        "length": 1,
+        "components": [
+          "ServerFlammable"
+        ],
+        "onFire": false,
+        "fireStrength": 0.0
+      },
+      {
+        "object": "workstation_plate_station",
+        "kind": "ServingWindow",
+        "entityId": 39,
+        "grid": 0,
+        "center": [
+          -1.2,
+          0.0,
+          3.0
+        ],
+        "cellMin": [
+          -6,
+          -4
+        ],
+        "cellMax": [
+          -6,
+          -3
+        ],
+        "width": 1,
+        "length": 2,
+        "components": [
+          "ServerAttachStation",
+          "ServerAttachmentCatchingProxy",
+          "ServerPlateStation",
+          "ServerAnticipateInteractionHighlight"
+        ],
+        "item": null,
+        "registered": false,
+        "boundsMin": [
+          -2.4,
+          0.0,
+          1.8
+        ],
+        "boundsMax": [
+          -0.6,
+          2.0,
+          4.2
+        ]
+      }
+    ]
+  },
+  "washing": [
+    {
+      "object": "WashingPart",
+      "entityId": 42,
+      "pos": [
+        10.807,
+        0.0,
+        2.4
+      ],
+      "plateCount": 0,
+      "cleaningTimer": 0.0,
+      "cleanPlateTime": 3.0
+    }
+  ],
+  "items": [
+    {
+      "object": "equipment_plate_01 (8)",
+      "entityId": 8,
+      "pos": [
+        14.4,
+        0.5,
+        8.4
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "countertop_01_standard_wood (5)",
+        "entityId": 21,
+        "pos": [
+          14.4,
+          0.0,
+          8.4
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerPlate",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerAttachedOrderCosmeticDecisions",
+        "ServerTeleportableItem",
+        "ServerCleanPlateUtensilRespawnBehaviour",
+        "ServerCarryableItem"
+      ],
+      "contents": [],
+      "capacity": 100,
+      "isPlate": true,
+      "reserved": false
+    },
+    {
+      "object": "equipment_plate_01 (3)",
+      "entityId": 7,
+      "pos": [
+        14.4,
+        0.5,
+        4.8
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "countertop_01_standard_wood (7)",
+        "entityId": 20,
+        "pos": [
+          14.4,
+          0.0,
+          4.8
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerPlate",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerAttachedOrderCosmeticDecisions",
+        "ServerTeleportableItem",
+        "ServerCleanPlateUtensilRespawnBehaviour",
+        "ServerCarryableItem"
+      ],
+      "contents": [],
+      "capacity": 100,
+      "isPlate": true,
+      "reserved": false
+    },
+    {
+      "object": "equipment_plate_01 (4)",
+      "entityId": 6,
+      "pos": [
+        2.4,
+        0.5,
+        3.6
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "countertop_01_standard_wood (2)",
+        "entityId": 17,
+        "pos": [
+          2.4,
+          0.0,
+          3.6
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerPlate",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerAttachedOrderCosmeticDecisions",
+        "ServerTeleportableItem",
+        "ServerCleanPlateUtensilRespawnBehaviour",
+        "ServerCarryableItem"
+      ],
+      "contents": [],
+      "capacity": 100,
+      "isPlate": true,
+      "reserved": false
+    },
+    {
+      "object": "equipment_plate_01 (1)",
+      "entityId": 5,
+      "pos": [
+        0.035,
+        0.548,
+        6.43
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "heldBy": 0,
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerPlate",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerAttachedOrderCosmeticDecisions",
+        "ServerTeleportableItem",
+        "ServerCleanPlateUtensilRespawnBehaviour",
+        "ServerCarryableItem"
+      ],
+      "contents": [
+        "SushiPrawn"
+      ],
+      "capacity": 100,
+      "isPlate": true,
+      "reserved": false
+    },
+    {
+      "object": "utensil_fire_extinguisher_01",
+      "entityId": 4,
+      "pos": [
+        9.6,
+        0.5,
+        10.8
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "countertop_01_standard_wood (10)",
+        "entityId": 14,
+        "pos": [
+          9.6,
+          0.0,
+          10.8
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerFireExtinguishSpray",
+        "ServerHandlePickupReferral",
+        "ServerAnticipateInteractionHighlight",
+        "ServerTeleportableItem",
+        "ServerUsableItem",
+        "ServerUtensilRespawnBehaviour",
+        "ServerCarryableItem"
+      ]
+    },
+    {
+      "object": "utensil_pot_01 (3)",
+      "entityId": 3,
+      "pos": [
+        13.2,
+        0.604,
+        10.8
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "workstation_cooker_01 (5)",
+        "entityId": 11,
+        "pos": [
+          13.2,
+          0.0,
+          10.8
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerCookableContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerCookingEffectsCosmeticDecisions",
+        "ServerCookingHandler",
+        "ServerTeleportableItem",
+        "ServerCookingUtensilRespawnBehaviour",
+        "ServerCarryableItem",
+        "ServerIngredientCatcher",
+        "ServerAttachmentCatchingProxy"
+      ],
+      "contents": [],
+      "capacity": 1,
+      "cooking": {
+        "state": "Progressing",
+        "progress": 0.0,
+        "cookingTime": 12.0,
+        "cookingType": "Pot"
+      }
+    },
+    {
+      "object": "utensil_pot_01 (2)",
+      "entityId": 2,
+      "pos": [
+        12.0,
+        0.604,
+        10.8
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "workstation_cooker_01 (4)",
+        "entityId": 10,
+        "pos": [
+          12.0,
+          0.0,
+          10.8
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerCookableContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerCookingEffectsCosmeticDecisions",
+        "ServerCookingHandler",
+        "ServerTeleportableItem",
+        "ServerCookingUtensilRespawnBehaviour",
+        "ServerCarryableItem",
+        "ServerIngredientCatcher",
+        "ServerAttachmentCatchingProxy"
+      ],
+      "contents": [],
+      "capacity": 1,
+      "cooking": {
+        "state": "Progressing",
+        "progress": 0.0,
+        "cookingTime": 12.0,
+        "cookingType": "Pot"
+      }
+    },
+    {
+      "object": "utensil_pot_01",
+      "entityId": 1,
+      "pos": [
+        10.8,
+        0.604,
+        10.8
+      ],
+      "attached": true,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematic": true,
+      "onStation": {
+        "object": "workstation_cooker_01 (1)",
+        "entityId": 9,
+        "pos": [
+          10.8,
+          0.0,
+          10.8
+        ]
+      },
+      "components": [
+        "ServerWorldObjectSynchroniser",
+        "ServerPhysicalAttachment",
+        "ServerHandlePlacementReferral",
+        "ServerHandlePickupReferral",
+        "ServerIngredientContainer",
+        "ServerCookableContainer",
+        "ServerContentsDisposalBehaviour",
+        "ServerPlacementContainer",
+        "ServerIngredientContentGUI",
+        "ServerAnticipateInteractionHighlight",
+        "ServerCookingEffectsCosmeticDecisions",
+        "ServerCookingHandler",
+        "ServerTeleportableItem",
+        "ServerCookingUtensilRespawnBehaviour",
+        "ServerCarryableItem",
+        "ServerIngredientCatcher",
+        "ServerAttachmentCatchingProxy"
+      ],
+      "contents": [],
+      "capacity": 1,
+      "cooking": {
+        "state": "Progressing",
+        "progress": 0.0,
+        "cookingTime": 12.0,
+        "cookingType": "Pot"
+      }
+    }
+  ],
+  "errors": []
+}
