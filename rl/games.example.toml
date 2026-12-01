@@ -1,0 +1,16 @@
+# 训练用的游戏实例列表：复制成 games.toml 再按实际情况修改（games.toml 不进仓库）。
+# 每个 [[games]] 一个游戏实例，host 是游戏所在机器的 IP，port 是它 RLBridge 的端口。
+#
+# 游戏所在的机器：在 BepInEx\config\OC2Modding.cfg 的 [RL] 里
+#   RLBridgeAddress = 0.0.0.0     （默认 127.0.0.1 只接受本机连接）
+#   RLBridgePort = 15777
+# 并在 Windows 防火墙放行这个端口（或首次启动时在弹窗里允许 Overcooked2.exe 访问网络）。
+# 同一台机器开多个实例时，它们共用一份配置，用环境变量 OC2RL_PORT 给每个实例换端口。
+
+[[games]]
+host = "192.168.1.20"
+port = 15777
+
+[[games]]
+host = "192.168.1.21"
+port = 15777

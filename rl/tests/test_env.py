@@ -6,6 +6,7 @@ import json
 import socket
 import struct
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,19 +24,37 @@ def _load(path: Path) -> dict:
 
 
 class FakeGame:
-    """单连接的假游戏：reset 回第一份快照，每个 step 前进到下一份，最后一份时 done。"""
+    """假游戏：reset 回第一份快照，每个 step 前进到下一份，最后一份时 done。
 
-    def __init__(self, snapshots: list[dict]):
+    drop_after_steps：处理了这么多个 step 之后，下一条消息到来时不回复、直接断开（只断一次），
+    模拟掉线。reconnect：断开后继续接受新连接（真游戏的行为）；默认只服务一个连接。
+    """
+
+    def __init__(self, snapshots: list[dict], drop_after_steps: int | None = None, reconnect: bool = False,
+                 reset_delay: float = 0.0):
         self.snapshots = snapshots
+        self.reset_delay = reset_delay  # 模拟开局要加载场景
         self.received: list[dict] = []
+        self.drop_after_steps = drop_after_steps
+        self.reconnect = reconnect
+        self.connections = 0
+        self.dropped = False
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
     def _serve(self) -> None:
-        conn, _ = self.server.accept()
+        while True:
+            conn, _ = self.server.accept()
+            self.connections += 1
+            self._handle(conn)
+            if not self.reconnect:
+                return
+
+    def _handle(self, conn: socket.socket) -> None:
         index, frame, step = 0, 100, 0
+        steps_handled = 0
         with conn:
             while True:
                 header = conn.recv(4, socket.MSG_WAITALL)
@@ -47,7 +66,14 @@ class FakeGame:
                 cmd = msg["cmd"]
                 if cmd == "close":
                     return
+                if (self.drop_after_steps is not None and not self.dropped
+                        and steps_handled >= self.drop_after_steps):
+                    self.dropped = True
+                    return  # 不回复，直接断开
+                if cmd == "step":
+                    steps_handled += 1
                 if cmd == "reset":
+                    time.sleep(self.reset_delay)
                     if msg["level"] == 99:
                         self._send(conn, {"type": "error", "message": "no level 99"})
                         continue
@@ -133,3 +159,137 @@ def test_action_space_shape():
     env = OC2Env(n_chefs=2)
     assert env.action_space.nvec.tolist() == [9, 2, 2, 2, 9, 2, 2, 2]
     assert np.all(env.action_space.sample() < env.action_space.nvec)
+
+
+def test_load_games(tmp_path):
+    from oc2rl.bridge import load_games
+
+    path = tmp_path / "games.toml"
+    path.write_text('[[games]]\nhost = "10.0.0.2"\nport = 15777\n\n[[games]]\nhost = "10.0.0.3"\n', encoding="utf-8")
+    assert load_games(path) == [("10.0.0.2", 15777), ("10.0.0.3", 15777)]  # port 默认 15777
+
+    path.write_text('[[games]]\nhost = "10.0.0.2"\n[[games]]\nhost = "10.0.0.2"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate"):
+        load_games(path)
+
+    from pathlib import Path
+    example = Path(__file__).parent.parent / "games.example.toml"
+    assert len(load_games(example)) == 2
+
+
+def test_connect_error_names_the_address():
+    with pytest.raises(ConnectionError, match="127.0.0.1:1"):
+        GameBridge(port=1, timeout=2)
+
+
+def test_env_goes_offline_and_recovers():
+    snapshots = [_load(p) for p in FIXTURES]
+    game = FakeGame(snapshots, drop_after_steps=2, reconnect=True)
+    env = OC2Env(levels=(7,), port=game.port, retry_interval=0.0)
+    _, info = _reset_until_online(env)
+    assert info["offline"] is False
+    for _ in range(2):
+        _, _, terminated, truncated, info = env.step(env.action_space.sample())
+        assert not info["offline"] and not terminated and not truncated
+
+    # 第 3 步时游戏断开：截断，返回占位数据
+    obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+    assert info["offline"] and truncated and not terminated and reward == 0.0
+    assert env.observation_space.contains(obs) and not obs["chef_mask"].any()
+    # 离线时 step 也不抛异常
+    _, _, _, truncated, info = env.step(env.action_space.sample())
+    assert info["offline"] and truncated
+
+    # reset 在后台重连，成功后恢复正常
+    obs, info = _reset_until_online(env)
+    assert info["offline"] is False and obs["chef_mask"].sum() == 2
+    assert game.connections == 2
+    env.close()
+
+
+def _reset_until_online(env, timeout=10.0):
+    """容错模式下开局在后台进行：reset 先返回占位数据，过一会儿才返回真实的第一帧。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        obs, info = env.reset(options={"level": 7})
+        if not info["placeholder"]:
+            return obs, info
+        time.sleep(0.05)
+    raise AssertionError("env did not come online")
+
+
+def test_env_offline_when_game_never_started():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]  # 拿一个空闲端口，然后关掉：没有游戏在听
+    env = OC2Env(levels=(7,), port=port, retry_interval=60.0)
+    import time
+
+    t0 = time.monotonic()
+    obs, info = env.reset()
+    assert time.monotonic() - t0 < 0.5  # 连接在后台进行，不阻塞
+    assert info["placeholder"] and not obs["chef_mask"].any()
+    _, _, _, truncated, info = env.step(env.action_space.sample())
+    assert info["offline"] and truncated
+    env.close()
+
+
+def test_env_without_retry_raises():
+    snapshots = [_load(p) for p in FIXTURES]
+    game = FakeGame(snapshots, drop_after_steps=1)
+    env = OC2Env(levels=(7,), port=game.port)  # retry_interval=None：出错直接抛异常
+    env.reset(options={"level": 7})
+    env.step(env.action_space.sample())
+    with pytest.raises(ConnectionError):
+        env.step(env.action_space.sample())
+
+
+def test_offline_game_does_not_slow_down_the_others():
+    """向量环境每一步要等所有游戏：离线的游戏必须立即返回，否则会拖慢在线的游戏。"""
+    import time
+
+    from oc2rl.env import make_vector_env
+
+    snapshots = [_load(p) for p in FIXTURES]
+    live = FakeGame(snapshots, reconnect=True)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        dead = s.getsockname()[1]
+    envs = make_vector_env([("127.0.0.1", live.port), ("127.0.0.1", dead)], asynchronous=False,
+                           levels=(7,), retry_interval=60.0)
+    envs.reset(seed=0)
+    deadline = time.monotonic() + 10
+    info = {"placeholder": [True]}
+    while info["placeholder"][0] and time.monotonic() < deadline:  # 等在线的那个连上（后台连接）
+        _, _, _, _, info = envs.step(envs.action_space.sample())
+    assert not info["placeholder"][0]
+
+    t0 = time.perf_counter()
+    for _ in range(20):
+        _, _, _, _, info = envs.step(envs.action_space.sample())
+    elapsed = time.perf_counter() - t0
+    envs.close()
+    assert info["offline"][1] and info["placeholder"][1]
+    assert elapsed < 1.0, f"20 steps took {elapsed:.2f}s with one game offline"
+
+
+def test_slow_reset_does_not_stall_the_others():
+    """方案 A：一个游戏开局（加载场景）时，其他游戏照常推进，不用陪着等。"""
+    from oc2rl.env import make_vector_env
+
+    snapshots = [_load(p) for p in FIXTURES]
+    slow = FakeGame(snapshots, reconnect=True, reset_delay=1.0)  # 每次开局 1 秒
+    fast = FakeGame(snapshots, reconnect=True)
+    envs = make_vector_env([("127.0.0.1", slow.port), ("127.0.0.1", fast.port)], asynchronous=False,
+                           levels=(7,), max_episode_steps=2, retry_interval=60.0)
+    envs.reset(seed=0)
+    valid = np.zeros(2, dtype=int)
+    t0 = time.perf_counter()
+    while valid[0] < 4 and time.perf_counter() - t0 < 20:
+        _, _, _, _, info = envs.step(envs.action_space.sample())
+        valid += ~np.asarray(info["placeholder"], dtype=bool)
+    elapsed = time.perf_counter() - t0
+    envs.close()
+
+    # 慢游戏每 2 步开局一次、每次 1 秒：拿到 4 个有效样本要约 2 秒，这期间快游戏一直在跑
+    assert valid[0] >= 4, f"slow game produced only {valid[0]} real steps"
+    assert valid[1] > 10 * valid[0], f"fast game was stalled: {valid.tolist()} in {elapsed:.1f}s"
+    assert not any(info["offline"])  # 开局慢不算掉线

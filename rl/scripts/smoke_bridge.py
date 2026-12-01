@@ -23,12 +23,13 @@ def main() -> None:
     p.add_argument("--episodes", type=int, default=1)
     p.add_argument("--steps", type=int, default=600, help="每局最多多少步（0 = 跑到回合结束）")
     p.add_argument("--frames", type=int, default=6)
+    p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=15777)
     p.add_argument("--still", action="store_true", help="不动，只检查时间推进")
     args = p.parse_args()
     levels = [args.level] if args.level is not None else args.levels
 
-    env = OC2Env(levels=levels, frames_per_step=args.frames, port=args.port)
+    env = OC2Env(levels=levels, frames_per_step=args.frames, host=args.host, port=args.port)
     dt = args.frames / FRAME_RATE
     try:
         for ep in range(args.episodes):

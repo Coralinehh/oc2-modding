@@ -1,0 +1,133 @@
+"""PPO 训练循环的测试：接假游戏跑小规模训练，以及 GAE、向量环境 info 的处理。"""
+
+from __future__ import annotations
+
+import csv
+
+import numpy as np
+import pytest
+import torch
+from test_env import FIXTURES, FakeGame, _load
+
+from oc2rl.env import OC2Env, make_vector_env
+from oc2rl.ppo import PPOConfig, Rollout, Trainer, _last_step_info
+
+
+def test_gae_respects_episode_boundaries():
+    space = OC2Env().observation_space
+    buf = Rollout(4, 2, space, 8)
+    buf.rewards[:] = 1.0
+    buf.values[:] = 0.0
+    buf.dones[:, 0] = [0, 0, 1, 0]  # 环境 0：obs[2] 是新回合的第一帧
+    buf.dones[:, 1] = [0, 0, 0, 0]  # 环境 1：一直没结束
+    adv, ret = buf.advantages(next_value=np.array([10.0, 0.0]), next_done=np.array([0.0, 1.0]),
+                              gamma=0.5, lam=1.0)
+    # 环境 0：第 0、1 步只看到本回合；第 2、3 步接上最后的价值 10
+    np.testing.assert_allclose(adv[:, 0], [1.5, 1.0, 1 + 0.5 * (1 + 0.5 * 10), 1 + 0.5 * 10])
+    # 环境 1：最后一步之后回合结束，不接价值
+    np.testing.assert_allclose(adv[:, 1], [1 + 0.5 + 0.25 + 0.125, 1 + 0.5 + 0.25, 1.5, 1.0])
+    np.testing.assert_allclose(ret, adv + buf.values)
+
+
+def test_gae_breaks_at_invalid_samples():
+    space = OC2Env().observation_space
+    buf = Rollout(4, 1, space, 8)
+    buf.rewards[:, 0] = [1, 1, 100, 1]   # 第 2 步是掉线时的占位数据（奖励是什么都不该影响前面）
+    buf.values[:, 0] = [0, 0, 5, 0]      # obs[2] 是真实的：第 1 步照常用 values[2] 估计后面的回报
+    buf.valid[:, 0] = [True, True, False, True]
+    buf.dones[:, 0] = [0, 0, 0, 1]       # 掉线那步截断，obs[3] 是重连后新一局的第一帧
+    adv, _ = buf.advantages(next_value=np.array([0.0]), next_done=np.array([1.0]), gamma=0.5, lam=1.0)
+    assert adv[2, 0] == 0.0
+    np.testing.assert_allclose(adv[1, 0], 1 + 0.5 * 5)              # 不接第 2 步的 TD 误差
+    np.testing.assert_allclose(adv[0, 0], 1 + 0.5 * adv[1, 0])
+    np.testing.assert_allclose(adv[3, 0], 1.0)
+
+
+def test_last_step_info_uses_final_info_for_ended_envs():
+    # 环境 0 这一步结束了：顶层 info 是新一局 reset 的（没有 score_reward），最后一步的在 final_info
+    info = {
+        "potential": np.array([-1.0, 2.0]), "_potential": np.array([True, True]),
+        "score_reward": np.array([0.0, 1.0]), "_score_reward": np.array([False, True]),
+        "final_info": {
+            "potential": np.array([7.0, 0.0]), "_potential": np.array([True, False]),
+            "score_reward": np.array([60.0, 0.0]), "_score_reward": np.array([True, False]),
+        },
+    }
+    ended = np.array([True, False])
+    np.testing.assert_allclose(_last_step_info(info, ended, "potential"), [7.0, 2.0])
+    np.testing.assert_allclose(_last_step_info(info, ended, "score_reward"), [60.0, 1.0])
+
+
+def _small_config(device: str, total_steps: int) -> PPOConfig:
+    return PPOConfig(total_steps=total_steps, rollout_steps=4, epochs=2, minibatch_size=4,
+                     max_episode_steps=3, save_every=1, device=device, d_model=32, n_layers=1)
+
+
+@pytest.mark.parametrize("device", ["cpu"] + (["cuda"] if torch.cuda.is_available() else []))
+def test_train_two_games_and_resume(tmp_path, device):
+    snapshots = [_load(p) for p in FIXTURES]  # 6 份：每局 5 步，max_episode_steps = 3 先截断
+    games = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=False, levels=(7,), max_episode_steps=3)
+    trainer = Trainer(envs, _small_config(device, total_steps=16), tmp_path)
+    trainer.train()
+    envs.close()
+
+    # 每次更新 4 步 × 2 个游戏 = 8 个样本；开头连接在后台进行，有几步是无效的占位数据，
+    # 所以可能要多一次更新才凑够 16 个有效样本
+    assert trainer.updates >= 2 and trainer.global_step >= 16
+    assert trainer.episodes >= 4  # 每个游戏 8 步里至少截断 2 次
+    assert all(n == 3 for n in trainer.ep_lengths)
+    rows = list(csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8")))
+    assert [int(r["update"]) for r in rows] == list(range(1, trainer.updates + 1))
+    assert all(np.isfinite(float(r["pg_loss"])) and np.isfinite(float(r["v_loss"])) for r in rows)
+    assert all(np.isfinite(float(r["ep_phi_max"])) and float(r["ep_fire_frac"]) == 0.0
+               for r in rows if r["ep_phi_max"] != "nan")
+    assert (tmp_path / "latest.pt").exists() and (tmp_path / f"ckpt_{trainer.updates:05d}.pt").exists()
+    # 每局 3 步的真实分数 = 第 3 份和第 0 份快照的分数差
+    expected = snapshots[3]["score"]["total"] - snapshots[0]["score"]["total"]
+    assert all(s == expected for s in trainer.ep_scores)
+
+    # 从检查点继续
+    games2 = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs2 = make_vector_env([("127.0.0.1", g.port) for g in games2], asynchronous=False, levels=(7,), max_episode_steps=3)
+    resumed = Trainer(envs2, _small_config(device, total_steps=trainer.global_step + 8), tmp_path,
+                      resume=tmp_path / "latest.pt")
+    assert resumed.updates == trainer.updates and resumed.global_step == trainer.global_step
+    resumed.train()
+    envs2.close()
+    assert resumed.updates > trainer.updates and resumed.global_step >= trainer.global_step + 8
+
+
+def test_train_async_subprocesses(tmp_path):
+    """每个游戏一个子进程（训练脚本默认的方式）。"""
+    snapshots = [_load(p) for p in FIXTURES]
+    games = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=True, levels=(7,), max_episode_steps=3)
+    trainer = Trainer(envs, _small_config("cpu", total_steps=8), tmp_path)
+    trainer.train()
+    envs.close()
+    assert trainer.updates >= 1 and trainer.global_step >= 8 and trainer.episodes >= 2
+
+
+def test_train_survives_disconnect_and_dead_game(tmp_path):
+    """一个游戏中途掉线又恢复、另一个地址根本没有游戏：训练照常完成，只用有效样本。"""
+    import socket
+
+    snapshots = [_load(p) for p in FIXTURES]
+    flaky = FakeGame(snapshots, drop_after_steps=2, reconnect=True)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        dead_port = s.getsockname()[1]
+    games = [("127.0.0.1", flaky.port), ("127.0.0.1", dead_port)]
+    envs = make_vector_env(games, asynchronous=False, levels=(7,), max_episode_steps=3, retry_interval=0.0)
+    cfg = PPOConfig(total_steps=12, rollout_steps=8, epochs=1, minibatch_size=4,
+                    save_every=100, device="cpu", d_model=32, n_layers=1)
+    trainer = Trainer(envs, cfg, tmp_path)
+    trainer.train()
+    envs.close()
+
+    assert flaky.dropped and flaky.connections >= 2  # 掉线后重连上了
+    assert trainer.global_step >= 12                  # 只数有效样本
+    rows = list(csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8")))
+    assert all(float(r["valid_frac"]) < 0.6 for r in rows)  # 死掉的那个游戏一直无效
+    assert all(np.isfinite(float(r["pg_loss"])) for r in rows)
+    assert all(n <= 3 for n in trainer.ep_lengths)  # 被掉线打断的回合不记
