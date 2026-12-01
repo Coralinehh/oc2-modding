@@ -41,6 +41,7 @@ namespace OC2Modding
         public float FixedDeltaTime;
         public string RLBridgeAddress = "127.0.0.1";
         public int RLBridgePort = 15777;
+        public string RLSaveDirectory = "";
         public bool CheatsEnabled = false;
         public bool SkipAllOnionKing = false;
         public bool ImpossibleTutorial = false;
@@ -311,6 +312,14 @@ namespace OC2Modding
                 "TCP port the RL training bridge listens on. Env var OC2RL_PORT overrides this (for several game instances on one machine)." // Friendly description
             );
             RLBridgePort = configRLBridgePort.Value;
+
+            ConfigEntry<string> configRLSaveDirectory = configFile.Bind(
+                "RL", // Config Category
+                "RLSaveDirectory", // Config key name
+                "", // Default Config value
+                "Epic version: folder name (under %USERPROFILE%/AppData/LocalLow/Team17/Overcooked2) to always save to, whether or not the game is signed in to Epic. Empty = vanilla (the Epic account ID folder when launched from the Epic launcher, 'offline' when Overcooked2.exe is started directly). Saves are encrypted with a key that is the same for every Epic account when signed in, and the device ID otherwise: to read saves copied from the account folder, start Overcooked2.exe with -sguid:Epic.OnlineServices.EpicAccountId (literally this text: it is what the game uses as the 'account ID' when signed in). Env var OC2RL_SAVE_DIR overrides this (e.g. one folder per instance)." // Friendly description
+            );
+            RLSaveDirectory = configRLSaveDirectory.Value;
 
             ConfigEntry<bool> configFixDoubleServing = configFile.Bind(
                 "Bugfixes", // Config Category

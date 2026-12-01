@@ -62,6 +62,7 @@ namespace OC2Modding
             RLInput.Awake();
             RLLevel.Awake();
             RLBridge.Awake();
+            RLSaveDirectory.Awake();
 
             DisplayModsOnResultsScreen.Awake();
         }

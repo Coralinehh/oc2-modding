@@ -13,8 +13,20 @@
       - for a trainer on another machine: RLBridgeAddress = 0.0.0.0 in OC2Modding.cfg [RL], and the
         ports allowed through the Windows firewall
 
+    Saves are AES-encrypted with a key derived from GlobalSave.GetUniqueId(). Signed in to Epic
+    (launched from the Epic launcher) that is EpicAccountId.ToString(), which the EOS SDK does not
+    override, so it is the type name "Epic.OnlineServices.EpicAccountId" for every account (not
+    the account ID). Started directly, it falls back to the device ID and saves copied from the
+    account folder look corrupted. This script passes -sguid:Epic.OnlineServices.EpicAccountId so
+    direct launches use the same key (see -SaveGuid). Pair it with RLSaveDirectory in
+    OC2Modding.cfg [RL] so every launch also uses the same save folder.
+
     After launch, in EACH window: join both local players, enter the world map, pick Survival.
     Then put the printed [[games]] entries into rl\games.toml on the trainer machine.
+
+.PARAMETER SaveGuid
+    Save encryption key passed as -sguid:<value>. Default: the key Epic-launched games use.
+    Pass "none" to launch without it (the game then uses this machine's device ID).
 
 .EXAMPLE
     .\scripts\launch_games.ps1 -Count 3
@@ -26,7 +38,8 @@ param(
     [string]$GameDir = "C:\Program Files\Epic Games\Overcooked2",
     [int]$Width = 960,
     [int]$Height = 540,
-    [int]$DelaySeconds = 8
+    [int]$DelaySeconds = 8,
+    [string]$SaveGuid = "Epic.OnlineServices.EpicAccountId"
 )
 
 $exe = Join-Path $GameDir "Overcooked2.exe"
@@ -47,12 +60,16 @@ if (Test-Path $cfg) {
     if ($line) { $address = $line.Matches[0].Groups[1].Value }
 }
 
+$gameArgs = @("-screen-fullscreen", "0", "-screen-width", "$Width", "-screen-height", "$Height")
+if ($SaveGuid -ne "" -and $SaveGuid -ne "none") {
+    $gameArgs = @("-sguid:$SaveGuid") + $gameArgs
+}
+
 $entries = @()
 for ($k = 0; $k -lt $Count; $k++) {
     $port = $BasePort + $k
     $env:OC2RL_PORT = "$port"   # inherited by the game process started below
-    Start-Process -FilePath $exe -WorkingDirectory $GameDir -ArgumentList @(
-        "-screen-fullscreen", "0", "-screen-width", "$Width", "-screen-height", "$Height")
+    Start-Process -FilePath $exe -WorkingDirectory $GameDir -ArgumentList $gameArgs
     Write-Host "started instance $k on port $port"
     $entries += "[[games]]`nhost = `"<this machine's IP>`"`nport = $port`n"
     if ($k -lt $Count - 1) { Start-Sleep -Seconds $DelaySeconds }   # let BepInEx finish its startup files
