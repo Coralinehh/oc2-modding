@@ -14,7 +14,9 @@ namespace OC2Modding
     /*
      * Lockstep bridge to the Python RL environment (rl/src/oc2rl/env.py).
      *
-     * Listens on 127.0.0.1:<port> (env var OC2RL_PORT, default 15777). While a client is connected:
+     * Listens on <RLBridgeAddress>:<RLBridgePort> from OC2Modding.cfg (section [RL], default
+     * 127.0.0.1:15777; env vars OC2RL_ADDRESS / OC2RL_PORT override). Use 0.0.0.0 to accept a
+     * training machine on the LAN. While a client is connected:
      *   - every frame lasts exactly 1/60 s of game time (Time.captureFramerate), however long it
      *     really takes, with vsync and the frame cap off: game time depends only on frame count,
      *     and the game runs as fast as it can render
@@ -36,7 +38,6 @@ namespace OC2Modding
      */
     public static class RLBridge
     {
-        public const int DefaultPort = 15777;
         public const int FrameRate = 60;
         private const int DefaultFramesPerStep = 6;
         private const float ResetTimeout = 120f; // real seconds
@@ -70,29 +71,43 @@ namespace OC2Modding
 
         public static void Awake()
         {
-            int port = DefaultPort;
-            string env = Environment.GetEnvironmentVariable("OC2RL_PORT");
-            if (!string.IsNullOrEmpty(env) && !int.TryParse(env, out port))
+            // Config file first, env vars override (several instances on one machine share the config)
+            string addressText = OC2Config.Config.RLBridgeAddress;
+            int port = OC2Config.Config.RLBridgePort;
+            string envAddress = Environment.GetEnvironmentVariable("OC2RL_ADDRESS");
+            if (!string.IsNullOrEmpty(envAddress))
             {
-                OC2Modding.Log.LogError($"RLBridge: bad OC2RL_PORT '{env}', using {DefaultPort}");
-                port = DefaultPort;
+                addressText = envAddress;
+            }
+            string envPort = Environment.GetEnvironmentVariable("OC2RL_PORT");
+            if (!string.IsNullOrEmpty(envPort) && !int.TryParse(envPort, out port))
+            {
+                OC2Modding.Log.LogError($"RLBridge: bad OC2RL_PORT '{envPort}', using {OC2Config.Config.RLBridgePort}");
+                port = OC2Config.Config.RLBridgePort;
+            }
+
+            IPAddress address;
+            if (!IPAddress.TryParse(addressText, out address))
+            {
+                OC2Modding.Log.LogError($"RLBridge: bad address '{addressText}', using 127.0.0.1");
+                address = IPAddress.Loopback;
             }
 
             TcpListener listener;
             try
             {
-                listener = new TcpListener(IPAddress.Loopback, port);
+                listener = new TcpListener(address, port);
                 listener.Start();
             }
             catch (Exception e)
             {
-                OC2Modding.Log.LogError($"RLBridge: cannot listen on port {port}: {e.Message}");
+                OC2Modding.Log.LogError($"RLBridge: cannot listen on {address}:{port}: {e.Message}");
                 return;
             }
 
             var thread = new Thread(() => AcceptLoop(listener)) { IsBackground = true, Name = "RLBridge accept" };
             thread.Start();
-            OC2Modding.Log.LogInfo($"RLBridge listening on 127.0.0.1:{port}");
+            OC2Modding.Log.LogInfo($"RLBridge listening on {address}:{port}");
         }
 
         private static void AcceptLoop(TcpListener listener)
@@ -103,6 +118,7 @@ namespace OC2Modding
                 {
                     TcpClient c = listener.AcceptTcpClient();
                     c.NoDelay = true;
+                    OC2Modding.Log.LogInfo($"RLBridge: connection from {c.Client.RemoteEndPoint}");
                     lock (sync)
                     {
                         if (pendingClient != null)
@@ -178,6 +194,7 @@ namespace OC2Modding
         {
             while (client != null)
             {
+                WaitForMessage();
                 JObject msg = Receive();
                 string cmd = (string)msg["cmd"];
                 switch (cmd)
@@ -291,6 +308,25 @@ namespace OC2Modding
             byte[] header = BitConverter.GetBytes(body.Length); // little-endian on x86/x64
             stream.Write(header, 0, 4);
             stream.Write(body, 0, body.Length);
+        }
+
+        /*
+         * Block until the client sends something (or closes), but give up on it if a new client
+         * is waiting: a dead network link (cable pulled, trainer machine crashed) never closes
+         * the socket, and the trainer reconnecting must not leave the game blocked on it forever.
+         */
+        private static void WaitForMessage()
+        {
+            while (!client.Client.Poll(500000, SelectMode.SelectRead)) // 0.5 s
+            {
+                lock (sync)
+                {
+                    if (pendingClient != null)
+                    {
+                        throw new IOException("superseded by a new connection");
+                    }
+                }
+            }
         }
 
         private static JObject Receive()

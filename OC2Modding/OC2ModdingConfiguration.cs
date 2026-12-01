@@ -39,6 +39,8 @@ namespace OC2Modding
         public float ServerTickRate;
         public float ServerTickRateUrgent;
         public float FixedDeltaTime;
+        public string RLBridgeAddress = "127.0.0.1";
+        public int RLBridgePort = 15777;
         public bool CheatsEnabled = false;
         public bool SkipAllOnionKing = false;
         public bool ImpossibleTutorial = false;
@@ -293,6 +295,22 @@ namespace OC2Modding
                 "Physics Update Period in Seconds. Also the rate at which clients report their position to the server (If you are unsure as to what this is, do not touch!!!)" // Friendly description
             );
             FixedDeltaTime = configFixedDeltaTime.Value;
+
+            ConfigEntry<string> configRLBridgeAddress = configFile.Bind(
+                "RL", // Config Category
+                "RLBridgeAddress", // Config key name
+                "127.0.0.1", // Default Config value
+                "IP address the RL training bridge listens on. 127.0.0.1 = only this machine; 0.0.0.0 = all network interfaces, so a training machine on the LAN can connect. The bridge has no authentication: only open it on a trusted network. Env var OC2RL_ADDRESS overrides this." // Friendly description
+            );
+            RLBridgeAddress = configRLBridgeAddress.Value;
+
+            ConfigEntry<int> configRLBridgePort = configFile.Bind(
+                "RL", // Config Category
+                "RLBridgePort", // Config key name
+                15777, // Default Config value
+                "TCP port the RL training bridge listens on. Env var OC2RL_PORT overrides this (for several game instances on one machine)." // Friendly description
+            );
+            RLBridgePort = configRLBridgePort.Value;
 
             ConfigEntry<bool> configFixDoubleServing = configFile.Bind(
                 "Bugfixes", // Config Category
