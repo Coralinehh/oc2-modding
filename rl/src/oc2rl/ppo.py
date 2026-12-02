@@ -142,6 +142,11 @@ class Trainer:
 
     def train(self) -> None:
         cfg, envs, n = self.cfg, self.envs, self.n_envs
+        if self.global_step >= cfg.total_steps:
+            # 继续训练时 total_steps 是整个训练的总目标，不是“再跑多少步”
+            print(f"already at step {self.global_step} >= total_steps {cfg.total_steps}: nothing to do. "
+                  f"To keep training, pass a larger --total-steps, e.g. --total-steps {self.global_step + 1_000_000}")
+            return
         buf = Rollout(cfg.rollout_steps, n, envs.single_observation_space, envs.single_action_space.shape[0])
         obs, info = envs.reset(seed=cfg.seed)
         next_done = np.zeros(n, dtype=np.float32)

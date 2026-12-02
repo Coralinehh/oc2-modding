@@ -131,3 +131,17 @@ def test_train_survives_disconnect_and_dead_game(tmp_path):
     assert all(float(r["valid_frac"]) < 0.6 for r in rows)  # 死掉的那个游戏一直无效
     assert all(np.isfinite(float(r["pg_loss"])) for r in rows)
     assert all(n <= 3 for n in trainer.ep_lengths)  # 被掉线打断的回合不记
+
+
+def test_resume_past_total_steps_does_nothing(tmp_path, capsys):
+    """继续训练时已经达到 total_steps：提示怎么改，不连游戏、不重复存档。"""
+    snapshots = [_load(p) for p in FIXTURES]
+    games = [FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=False, levels=(7,))
+    trainer = Trainer(envs, _small_config("cpu", total_steps=8), tmp_path)
+    trainer.global_step = 10
+    trainer.train()
+    envs.close()
+    assert "pass a larger --total-steps" in capsys.readouterr().out
+    assert not list(tmp_path.glob("*.pt"))
+    assert games[0].connections == 0
