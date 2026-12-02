@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import multiprocessing
+import signal
 import struct
 import sys
 import threading
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
@@ -115,6 +118,9 @@ class OC2Env(gym.Env):
         self._shaper = Shaper(shaping) if shaping is not None else None
         self._score = 0
         self._last_obs: dict[str, np.ndarray] | None = None
+        # 最近一次真实回复里的原始快照（录制用，见 recording.RecordEpisodes）；不放进 info，
+        # 免得每步约 20 KB 的快照在向量环境的进程之间传来传去
+        self.last_snapshot: dict[str, Any] | None = None
         # 容错模式（retry_interval 不是 None）的状态，见 _poll_reset：
         #   online  已连接，回合进行中
         #   loading 后台线程正在（重新）连接并开局；step 返回占位数据
@@ -259,6 +265,7 @@ class OC2Env(gym.Env):
     def _observe(self, reply: dict[str, Any]) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
         encoded = encode(reply["snapshot"])
         self._last_obs = to_dict(encoded)
+        self.last_snapshot = reply["snapshot"]
         info = {
             "score": self._score,
             "step": reply.get("step"),
@@ -288,13 +295,32 @@ def make_env(
     shaping: ShapingConfig | None = None,
     max_episode_steps: int | None = None,
     retry_interval: float | None = 10.0,
+    record_dir: str | Path | None = None,
+    record_every: int = 1,
+    record_meta: dict[str, Any] | None = None,
+    ignore_interrupt: bool = False,
 ) -> gym.Env:
     """一个游戏实例对应的环境；max_episode_steps 到了就截断（truncated = True）。
-    默认开启容错模式：开局在后台进行，不拖慢其他游戏；某个游戏掉线时训练继续，它恢复后自动接回来。"""
+    默认开启容错模式：开局在后台进行，不拖慢其他游戏；某个游戏掉线时训练继续，它恢复后自动接回来。
+
+    record_dir：给了就把每 record_every 局录 1 局（recording.RecordEpisodes，套在最外层才看得到截断），
+    record_meta 写进每局的 meta.json，另外自动记下游戏的地址 game。
+
+    ignore_interrupt：在异步向量环境的子进程里忽略 Ctrl+C，由主进程决定什么时候停、再正常关闭
+    （见 collect.collect 的 should_stop）。否则 Ctrl+C 会同时打断主进程和子进程，主进程收尾时
+    可能抢先结束子进程，正在录的那一局就写不完。在主进程里（同步向量环境）不起作用。
+    """
+    if ignore_interrupt and multiprocessing.parent_process() is not None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     env: gym.Env = OC2Env(levels=levels, frames_per_step=frames_per_step, host=host, port=port,
                           shaping=shaping, retry_interval=retry_interval)
     if max_episode_steps:
         env = gym.wrappers.TimeLimit(env, max_episode_steps)
+    if record_dir is not None:
+        from .recording import RecordEpisodes  # recording 导入了 env，放在这里避免循环导入
+
+        env = RecordEpisodes(env, record_dir, every=record_every,
+                             meta={**(record_meta or {}), "game": f"{host}:{port}"})
     return env
 
 
@@ -310,6 +336,24 @@ def make_vector_env(games: Sequence[tuple[str, int]], asynchronous: bool = True,
     if asynchronous:
         return gym.vector.AsyncVectorEnv(fns, autoreset_mode=mode)
     return gym.vector.SyncVectorEnv(fns, autoreset_mode=mode)
+
+
+def _info_array(info: dict[str, Any], key: str, n: int) -> np.ndarray:
+    """向量环境 info 里某个键的数组；没有的位置（掩码为假）填 0。"""
+    values = np.zeros(n, dtype=np.float64)
+    if key in info:
+        mask = info.get("_" + key, np.ones(n, dtype=bool))
+        values[mask] = np.asarray(info[key], dtype=np.float64)[mask]
+    return values
+
+
+def _last_step_info(info: dict[str, Any], ended: np.ndarray, key: str) -> np.ndarray:
+    """这一步（结束前最后一步）的值：回合结束的环境从 final_info 里取。"""
+    values = _info_array(info, key, len(ended))
+    if ended.any() and "final_info" in info:
+        final = _info_array(info["final_info"], key, len(ended))
+        values[ended] = final[ended]
+    return values
 
 
 def _log(message: str) -> None:

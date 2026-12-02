@@ -24,6 +24,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from .env import _info_array, _last_step_info
 from .model import OC2Net, stacked_to_tensors, to_tensors
 
 
@@ -92,24 +93,6 @@ class Rollout:
             last = np.where(self.valid[t], last, 0.0).astype(np.float32)
             adv[t] = last
         return adv, adv + self.values
-
-
-def _info_array(info: dict[str, Any], key: str, n: int) -> np.ndarray:
-    """向量环境 info 里某个键的数组；没有的位置（掩码为假）填 0。"""
-    values = np.zeros(n, dtype=np.float64)
-    if key in info:
-        mask = info.get("_" + key, np.ones(n, dtype=bool))
-        values[mask] = np.asarray(info[key], dtype=np.float64)[mask]
-    return values
-
-
-def _last_step_info(info: dict[str, Any], ended: np.ndarray, key: str) -> np.ndarray:
-    """这一步（结束前最后一步）的值：回合结束的环境从 final_info 里取。"""
-    values = _info_array(info, key, len(ended))
-    if ended.any() and "final_info" in info:
-        final = _info_array(info["final_info"], key, len(ended))
-        values[ended] = final[ended]
-    return values
 
 
 class Trainer:

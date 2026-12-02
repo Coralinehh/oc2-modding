@@ -1,13 +1,18 @@
 # 录制
 
-在游戏里按 F1 开关录制，把人的操作和世界状态按训练环境同样的格式录下来：每一步是“状态 sₜ、动作 aₜ、下一状态 sₜ₊₁”。录像用来训练 world model，以后也可能用作模仿学习的数据。
+把操作和世界状态按训练环境同样的格式录下来：每一步是“状态 sₜ、动作 aₜ、下一状态 sₜ₊₁”。录像用来训练 world model，以后也可能用作模仿学习的数据。
 
-- 游戏端：`OC2Modding/RLRecorder.cs`（录制）、`OC2Modding/StateSnapshot.cs`（世界状态，和 F12 快照相同）
-- Python 端：`rl/src/oc2rl/recording.py`（读取、编码）、`rl/scripts/inspect_recording.py`（查看统计）
+录像有两个来源，格式相同，读取方法也相同：
+
+| 来源 | `source` | 怎么录 | 默认存在哪里 |
+|---|---|---|---|
+| 人类录制 | `human` | 游戏里按 F1（第 1、2 节） | `%USERPROFILE%\AppData\LocalLow\Team17\Overcooked2\OC2Modding\recordings\` |
+| 模型录制 | `policy` | Python 端在 `OC2Env` 外面套一层录制（第 6 节） | `rl\recordings\` |
+
+- 游戏端：`OC2Modding/RLRecorder.cs`（人类录制）、`OC2Modding/StateSnapshot.cs`（世界状态，和 F12 快照相同）
+- Python 端：`rl/src/oc2rl/recording.py`（读取、编码、模型录制）、`rl/src/oc2rl/collect.py`（随机策略、同时驱动多个游戏）、`rl/scripts/record_policy.py`（录策略的操作）、`rl/scripts/inspect_recording.py`（查看统计）
 
 观测编码、动作、训练环境见 [rl_obs_encoding.zh-CN.md](rl_obs_encoding.zh-CN.md)（下文简称“观测文档”），安装和调试按键见 [rl_setup.zh-CN.md](rl_setup.zh-CN.md)。
-
-目前只有人类录制（`source` 为 `human`）。
 
 ## 1. 按步量化输入
 
@@ -43,12 +48,12 @@
 
 ## 3. 文件
 
-一局一个目录：`%USERPROFILE%\AppData\LocalLow\Team17\Overcooked2\OC2Modding\recordings\<开始时间>_level<关卡编号>\`，例如 `20261202_223235_673_level2`。目录里有两个文件，都是 UTF-8 的 JSON 文本：
+一局一个目录：`<录像根目录>\<开始时间>_level<关卡编号>\`，例如 `20261202_223235_673_level2`（根目录见开头的表；几个进程同一毫秒开局时，目录名后面加 `_1`、`_2`）。目录里有两个文件，都是 UTF-8 的 JSON 文本：
 
 | 文件 | 格式 | 内容 |
 |---|---|---|
 | `meta.json` | 带缩进的 JSON | 这一局的信息（3.1 节） |
-| `steps.jsonl.gz` | gzip 压缩的 JSON Lines，每行一个 JSON 对象 | 每个步边界一行（3.2 节）。游戏的 Mono 不支持 gzip 时退回不压缩的 `steps.jsonl` |
+| `steps.jsonl.gz` | gzip 压缩的 JSON Lines，每行一个 JSON 对象 | 每个步边界一行（3.2 节）。人类录制在游戏的 Mono 不支持 gzip 时退回不压缩的 `steps.jsonl` |
 
 ### 3.1 meta.json
 
@@ -57,14 +62,15 @@
 | 字段 | 例子 | 说明 |
 |---|---|---|
 | `format` | `1` | 格式版本 |
-| `source` | `"human"` | 数据来源。人类录制为 `human` |
+| `source` | `"human"` | 数据来源：人类录制为 `human`，模型录制为 `policy` |
+| `policy` 等 | `"random"` | 只有模型录制有：策略和它的参数（第 6 节） |
 | `startedAt` | `"2026-12-02 22:32:35.673"` | 开始时间（本机时间） |
 | `framesPerStep` | `6` | 每步帧数 |
 | `frameRate` | `60` | 每秒帧数，每帧的游戏时间 = 1 / `frameRate` |
-| `inputMode` | `"quantized"` | 输入方式：按步量化（第 1 节） |
+| `inputMode` | `"quantized"` | 输入方式：人类录制为按步量化 `quantized`（第 1 节），模型录制为 `policy` |
 | `chefs` | `2` | 厨师数，即每行 `actions` 的组数 |
 | `level` | `{"levelConfig": "Sushi_1_2_2P", "levelId": 2, ...}` | 关卡，和快照的 `level` 相同（4.2 节），第一行写好后填入 |
-| `end` | `"done"` | 结束原因：`done`、`left`、`stopped`、`bridge`、`quit`、`error`（第 2 节） |
+| `end` | `"done"` | 结束原因：`done`、`truncated`、`left`、`stopped`、`bridge`、`quit`、`error`（第 2、6 节） |
 | `terminal` | `true` | 是否以回合结束告终，即 `end == "done"` |
 | `lines` | `1586` | 行数 |
 | `transitions` | `1585` | 行数 − 1 |
@@ -82,10 +88,17 @@
 | `step` | 行号，从 0 开始 |
 | `frames` | 这一局从开始算起、不含暂停的帧数，相邻两行正好差 `framesPerStep` |
 | `frame`、`time` | Unity 的帧号和时间（`Time.time`，秒）。暂停期间也在走，只用来调试 |
-| `actions` | 从这一行的状态走到下一行用的动作，每位厨师一组 `[方向, J, K, L]`，厨师按 `player` 排序（观测文档 7.2 节）。方向 0–8（观测文档 8.2 节），J、K、L 为 0 或 1（1 = 这一步按住）。回合结束时写的终止行为 `null` |
+| `actions` | 从这一行的状态走到下一行用的动作，每位厨师一组 `[方向, J, K, L]`，厨师按 `player` 排序（观测文档 7.2 节）。方向 0–8（观测文档 8.2 节），J、K、L 为 0 或 1（1 = 这一步按住）。最后一行可能为 `null`，见下 |
 | `snapshot` | 这一步开始时的世界状态（第 4 节） |
 
-n 行数据就是 n 个状态、n − 1 个转移。最后一行不是终止行时（中途停止、离开关卡），它的动作没有看到结果，读取时丢掉。
+n 行数据就是 n 个状态、n − 1 个转移。最后一行有两种：
+
+| 最后一行的 `actions` | 含义 | 什么时候 |
+|---|---|---|
+| `null` | 后面没有动作了，前面的转移都完整 | 回合结束（`done`）；模型录制的截断（`truncated`）、中途停止（`stopped`）、重开（`left`） |
+| 不为 `null` | 这个动作执行了，但没有看到结果，读取时丢掉 | 人类录制的中途停止、离开关卡；模型录制掉线（`error`） |
+
+是否终止（回合真正结束、后面没有状态了）只看 `end == "done"`，不看最后一行是不是 `null`。截断只是不录了，游戏本身还在继续。
 
 ### 3.3 体积
 
@@ -293,7 +306,7 @@ for path in find_episodes(录像根目录):
     arrays = episode_arrays(ep)   # 用当前的编码器编码：obs 每项 [T + 1, ...]、actions [T, 厨师数 × 4]、rewards、terminated
 ```
 
-`load_episode` 会检查数据完整性，问题写进 `ep.warnings`：帧数不连续、文件没写完（游戏崩溃）、缺 `meta.json`、终止行和 `end` 对不上。
+`load_episode` 会检查数据完整性，问题写进 `ep.warnings`：帧数不连续、文件没写完（游戏崩溃）、缺 `meta.json`、`end` 为 `done` 但最后一行不是终止行。`ep.terminal` 按 `end == "done"` 判断；没有 `end` 时（游戏崩溃）按最后一行是不是 `null` 判断。
 
 `episode_arrays` 的观测和动作与 `OC2Env` 的观测空间、动作空间一致，奖励是分数增量（不含塑形），只有回合真正结束时最后一步的 `terminated` 为真。
 
@@ -301,6 +314,72 @@ for path in find_episodes(录像根目录):
 
 ```
 cd rl
-uv run python scripts/inspect_recording.py              # 默认的录像目录里的所有局
+uv run python scripts/inspect_recording.py              # 人类录制和模型录制的默认目录里的所有局
 uv run python scripts/inspect_recording.py <目录> --encode
 ```
+
+## 6. 模型录制
+
+在 Python 端录下策略在真游戏上的操作，格式和人类录制相同（`source` 为 `policy`）。
+
+### 6.1 怎么录
+
+`recording.RecordEpisodes` 是一个 Gymnasium wrapper，套在 `OC2Env` 外面：
+
+- 每次 `reset` 拿到真实的第一帧时开始一局，每次 `step` 写一行：这一步开始时的状态 sₜ 和发给游戏的动作 aₜ。录下的动作就是发给游戏的动作。
+- 原始快照从 `env.unwrapped.last_snapshot` 读。录制层和环境在同一个进程里（向量环境里是同一个子进程），快照不经过 `info`，不会在进程之间传来传去。
+- 要套在最外层（`TimeLimit` 外面），才能看到截断。`env.make_env(..., record_dir=...)` 已经按这个顺序套好，并在 meta 里记下游戏的地址 `game`。
+- `every`：每几局录 1 局（只数真正开始了的局，容错模式下加载中的占位不算）；`make_env` 里是 `record_every`。
+- 写盘是同步的：每行序列化后直接写进 gzip 文件，每步约 0.3 KB。
+
+一局的结束方式（meta 的 `end`）：
+
+| `end` | 什么时候 | 最后一行 |
+|---|---|---|
+| `done` | 回合结束 | 终止状态，`actions` 为 `null` |
+| `truncated` | `TimeLimit` 到了 | 截断时的状态，`actions` 为 `null` |
+| `stopped` | 还没结束就 `close()`（例如 Ctrl+C） | 同上 |
+| `left` | 还没结束就又调了 `reset()` | 同上 |
+| `error` | 掉线、通信出错、离开了厨房 | 最后一个动作没有看到结果，留在最后一行，读取时丢掉 |
+
+### 6.2 随机策略
+
+`rl/scripts/record_policy.py` 目前只有随机策略，用来给 world model 采集覆盖面广的数据。
+
+每位厨师各自随机，选中的动作平均保持 `--hold` 步（默认 5 步，0.5 秒）再换：每步换动作的概率是 1 / hold，换的时候方向在 0–8 里均匀选，J、K、L 各自一半概率按住。不每步都重新采样，是因为：
+
+- 方向每 0.1 秒换一次的话，厨师基本在原地抖动，走不到厨房的另一头；
+- J、K 每步都有一半概率换状态，就没有“按住 K 瞄准、松开投掷”这类要按住几步的操作。
+
+保持几步再换，覆盖的状态多得多，而且动作仍然和状态无关。meta 里额外记 `policy`（`random`）、`hold`、`seed` 和 `game`（游戏的地址）。
+
+实测（寿司 1-2，4 局）：两位厨师各自走过厨房里 60 多个格子，每局拿起物品约 30 次、物品飞行约 200–400 步；但几乎碰不上完整的烹饪链（锅里一直没有米，切菜只出现过 4 步，没有交单）。所以随机数据主要提供移动、碰撞、拿放、投掷和订单计时的规律，烹饪相关的规律要靠人类录制和以后训练中的策略。
+
+### 6.3 同时录多个游戏
+
+`record_policy.py` 和训练一样读 `--games`（默认 `games.toml`，格式见 `games.example.toml`；没有这个文件时连 `--host`、`--port`），用 `env.make_vector_env` 给每个游戏开一个子进程，录制在各自的子进程里进行：
+
+- 每个游戏的环境由 `make_env(..., record_dir=...)` 套上 `RecordEpisodes`，各写各的录像，目录名靠开始时间区分，meta 的 `game` 记着是哪个游戏录的。
+- 和训练一样是容错模式：开局在后台进行；某个游戏没开或掉线时，其他游戏照常录，它恢复后自动接回来。掉线中断的那一局以 `error` 结束。
+- `--episodes` 是所有游戏加起来的完整局数（`done` 或 `truncated`），不按游戏平均分；跑得快的游戏录得多。到数以后，其他游戏上没打完的局在关闭时以 `stopped` 结束，也会留下录像（前面的转移都完整，照样能用）。几个游戏在同一步结束时都算数，所以完整局数可能比 `--episodes` 多一两局。
+- `--episodes 0` 不限局数，一直录到按 Ctrl+C。
+- **Ctrl+C**：子进程忽略 Ctrl+C（`make_env` 的 `ignore_interrupt`），主进程走完当前这一步再正常关闭，每个游戏上正在录的局以 `stopped` 结束。再按一次强制退出，正在录的局可能写不完（读取时会提示文件没写完，已写的行照样能读）。
+- 每局的关卡从 `--levels` 里随机选。
+- 主循环在 `collect.collect`：每个游戏一个随机策略，加载中、掉线时的占位步不计步数。
+
+```
+cd rl
+uv run python scripts/record_policy.py --episodes 6                        # games.toml 里的所有游戏
+uv run python scripts/record_policy.py --games lan.toml --episodes 30
+uv run python scripts/record_policy.py --levels 7 --episodes 3 --max-steps 600
+uv run python scripts/record_policy.py --episodes 0                        # 不限局数，按 Ctrl+C 停
+```
+
+游戏要先开好、装好 mod、本地双人、在地图上选好生存模式（和训练相同，见观测文档 14.4 节）；一台机器开多个游戏见 [rl_setup.zh-CN.md](rl_setup.zh-CN.md) 第 4 节。
+
+单个游戏实测：寿司 1-2 一局（1301 步）约 35 秒，相当于 3.7 倍实时速度。
+
+### 6.4 待定
+
+- **训练时抽样录制**：`make_env` 已经支持 `record_dir`、`record_every`，还要在 `train_ppo.py` 里接上参数，从训练一开始就录，覆盖策略从差到好会经过的状态。录制层在子进程里，拿不到主进程的训练步数，meta 里先只记训练目录。
+- **加载 checkpoint 录制**：`record_policy.py` 加上 `--checkpoint`，可选确定性或随机采样。

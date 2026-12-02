@@ -1,14 +1,20 @@
-"""读取录制（OC2Modding/RLRecorder.cs，游戏里按 F1）的数据，见 doc/rl_recording.zh-CN.md。
+"""录制：读取录像，以及在 Python 端录下模型（策略）的操作。见 doc/rl_recording.zh-CN.md。
+
+录像有两个来源，格式相同：
+- 人类录制：游戏里按 F1（OC2Modding/RLRecorder.cs），source = "human"
+- 模型录制：RecordEpisodes 套在 OC2Env 外面，source = "policy"
 
 一局一个目录：
-- meta.json：关卡、每步帧数、输入模式、结束原因（end：done / stopped / left / bridge / quit / error）
+- meta.json：来源、关卡、每步帧数、输入模式、结束原因
+  （end：done / truncated / stopped / left / bridge / quit / error）
 - steps.jsonl.gz（没有 gzip 时是 steps.jsonl）：每个步边界一行
   {"step", "frames", "frame", "time", "actions", "snapshot"}
-  actions 是从这一行的状态走到下一行用的动作，每位厨师一组 [方向, J, K, L]（文档第 8 节），
-  回合结束时写的终止行为 null。
+  actions 是从这一行的状态走到下一行用的动作，每位厨师一组 [方向, J, K, L]（文档第 8 节）。
 
-所以 n 行数据 = n 个状态、n − 1 个转移。最后一行不是终止行时（中途停止、离开关卡），
-它的动作没有看到结果，丢掉。
+所以 n 行数据 = n 个状态、n − 1 个转移。最后一行：
+- actions 为 null：前面的转移都完整（回合结束 done、截断 truncated、模型录制中途停止）
+- actions 不为 null：这个动作没有看到结果（人类录制中途停止、离开关卡、掉线），读取时丢掉
+是否终止（回合真正结束）只看 meta 的 end == "done"。
 """
 
 from __future__ import annotations
@@ -16,16 +22,21 @@ from __future__ import annotations
 import gzip
 import json
 import zlib
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import gymnasium as gym
 import numpy as np
 
+from .bridge import FRAME_RATE
 from .encoder import encode
 from .env import _total_score, to_dict
 
+FORMAT = 1
 FRAMES_PER_STEP = 6
 STEP_FILES = ("steps.jsonl.gz", "steps.jsonl")
 
@@ -96,9 +107,12 @@ def load_episode(path: str | Path) -> Episode:
     if not lines:
         raise ValueError(f"{steps} 是空的")
 
-    terminal = lines[-1].get("actions") is None
-    if terminal != (meta.get("end") == "done") and meta.get("end") is not None:
-        warnings.append(f"终止行和 meta 的结束原因（{meta.get('end')}）对不上")
+    end = meta.get("end")
+    last_is_null = lines[-1].get("actions") is None
+    # 没有结束原因时（游戏崩溃、缺 meta）按最后一行判断
+    terminal = end == "done" if end is not None else last_is_null
+    if end == "done" and not last_is_null:
+        warnings.append("meta 说回合结束（done），但最后一行不是终止行")
 
     acts = [line.get("actions") for line in lines[:-1]]
     if any(a is None for a in acts):
@@ -142,3 +156,153 @@ def episode_arrays(ep: Episode, n_chefs: int | None = None) -> dict[str, Any]:
         "terminated": terminated,
         "warnings": sorted({w for o in encoded for w in o.warnings}),
     }
+
+
+# ---------- 模型录制 ----------
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+
+
+def _jsonable(actions: Any) -> list[list[int]]:
+    """[n_chefs × 4] 或 [n_chefs, 4] 的动作 → [[方向, J, K, L], ...]。"""
+    a = np.asarray(actions, dtype=np.int64).reshape(-1, 4)
+    return [[int(v) for v in row] for row in a]
+
+
+class EpisodeWriter:
+    """写一局录像，格式和 RLRecorder.cs 相同（steps.jsonl.gz + meta.json）。"""
+
+    def __init__(self, root: str | Path, first_snapshot: dict[str, Any], n_chefs: int,
+                 frames_per_step: int, meta: dict[str, Any] | None = None):
+        level = first_snapshot.get("level") or {}
+        base = Path(root) / f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')[:-3]}_level{level.get('levelId', 'X')}"
+        self.dir = base
+        n = 1
+        while True:  # 几个进程同一毫秒开局时，目录名会撞上
+            try:
+                self.dir.mkdir(parents=True)
+                break
+            except FileExistsError:
+                self.dir = base.with_name(f"{base.name}_{n}")
+                n += 1
+        self.frames_per_step = frames_per_step
+        self.lines = 0
+        self.meta: dict[str, Any] = {
+            "format": FORMAT,
+            "source": "policy",
+            **(meta or {}),
+            "startedAt": _now(),
+            "framesPerStep": frames_per_step,
+            "frameRate": FRAME_RATE,
+            "inputMode": "policy",
+            "chefs": n_chefs,
+            "level": first_snapshot.get("level"),
+            "end": None,
+        }
+        self._write_meta()
+        self._file = gzip.open(self.dir / "steps.jsonl.gz", "wt", encoding="utf-8")
+
+    def write(self, snapshot: dict[str, Any], actions: Any | None) -> None:
+        """一行：这一步开始时的状态，和接下来执行的动作（None = 后面没有动作了）。"""
+        line = {
+            "step": self.lines,
+            "frames": self.lines * self.frames_per_step,
+            "frame": snapshot.get("frame"),
+            "time": snapshot.get("unityTime"),
+            "actions": None if actions is None else _jsonable(actions),
+            "snapshot": snapshot,
+        }
+        self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self.lines += 1
+
+    def close(self, end: str) -> None:
+        self._file.close()
+        self.meta.update({
+            "end": end,
+            "terminal": end == "done",
+            "lines": self.lines,
+            "transitions": max(self.lines - 1, 0),
+            "endedAt": _now(),
+            "file": "steps.jsonl.gz",
+        })
+        self._write_meta()
+
+    def _write_meta(self) -> None:
+        text = json.dumps(self.meta, ensure_ascii=False, indent=2)
+        (self.dir / "meta.json").write_text(text, encoding="utf-8")
+
+
+class RecordEpisodes(gym.Wrapper):
+    """把 OC2Env 的每一局录成和人类录制格式相同的录像（source = "policy"）。
+
+    要套在最外层（TimeLimit 外面），才能看到截断。快照从 env.unwrapped.last_snapshot 读：
+    和环境在同一个进程里，不经过 info。
+
+    - every：每 every 局录 1 局（只数真正开始了的局，加载中的占位不算）；1 = 每局都录
+    - meta：写进 meta.json 的额外信息，例如 {"policy": "random"}
+
+    一局的结束方式（meta 的 end）：
+      done       回合结束；最后一行是终止状态，actions 为 null
+      truncated  TimeLimit 截断；最后一行 actions 为 null，前面的转移都完整
+      stopped    还没结束就 close()；同上
+      left       还没结束就又调了 reset()；同上
+      error      掉线、通信出错、离开了厨房；最后一个动作没有看到结果，留在最后一行，读取时丢掉
+    """
+
+    def __init__(self, env: gym.Env, root: str | Path, every: int = 1, meta: dict[str, Any] | None = None):
+        super().__init__(env)
+        if every < 1:
+            raise ValueError("every must be >= 1")
+        self.root = Path(root)
+        self.every = every
+        self.extra_meta = dict(meta or {})
+        self.started = 0  # 真正开始了的局数
+        self.writer: EpisodeWriter | None = None
+        self.finished: deque[EpisodeWriter] = deque(maxlen=100)  # 最近录完的局（无限录制时不一直涨）
+        self._pending: dict[str, Any] | None = None  # 已经记下、还没执行动作的状态
+
+    def reset(self, **kwargs):
+        self._finish("left")
+        obs, info = self.env.reset(**kwargs)
+        if not info.get("placeholder"):
+            if self.started % self.every == 0:
+                base = self.env.unwrapped
+                self._pending = base.last_snapshot
+                self.writer = EpisodeWriter(self.root, self._pending, base.n_chefs, base.frames_per_step,
+                                            self.extra_meta)
+            self.started += 1
+        return obs, info
+
+    def step(self, action):
+        try:
+            obs, reward, terminated, truncated, info = self.env.step(action)
+        except BaseException:
+            self._finish("error", unseen_action=action)
+            raise
+        if self.writer is not None:
+            snapshot = self.env.unwrapped.last_snapshot
+            if info.get("placeholder") or snapshot is self._pending:
+                # 掉线（容错模式的占位数据），或者没拿到新快照（离开了厨房）：这个动作没有结果
+                self._finish("error", unseen_action=action)
+            else:
+                self.writer.write(self._pending, action)
+                self._pending = snapshot
+                if terminated:
+                    self._finish("done")
+                elif truncated:
+                    self._finish("truncated")
+        return obs, reward, terminated, truncated, info
+
+    def close(self):
+        self._finish("stopped")
+        super().close()
+
+    def _finish(self, end: str, unseen_action: Any | None = None) -> None:
+        if self.writer is None:
+            return
+        self.writer.write(self._pending, unseen_action)
+        self.writer.close(end)
+        self.finished.append(self.writer)
+        self.writer, self._pending = None, None

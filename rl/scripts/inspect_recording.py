@@ -1,7 +1,7 @@
 """查看录制（游戏里按 F1 录下的数据，见 doc/rl_recording.zh-CN.md）的统计。
 
 用法：
-    uv run python scripts/inspect_recording.py                      # 默认的录像目录里的所有局
+    uv run python scripts/inspect_recording.py                      # 人类录制和模型录制的默认目录里的所有局
     uv run python scripts/inspect_recording.py <一局的目录或录像根目录> ...
     uv run python scripts/inspect_recording.py --encode             # 再用编码器跑一遍，报告编码器的警告
 
@@ -21,7 +21,11 @@ from oc2rl.recording import Episode, episode_arrays, find_episodes, load_episode
 from oc2rl.shaping import count_fires
 
 DIRECTIONS = ["静止", "上", "右上", "右", "右下", "下", "左下", "左", "左上"]
-DEFAULT_ROOT = Path(os.environ.get("USERPROFILE", "~")) / "AppData/LocalLow/Team17/Overcooked2/OC2Modding/recordings"
+# 人类录制（游戏写的）和模型录制（scripts/record_policy.py 写的）的默认位置
+DEFAULT_ROOTS = [
+    Path(os.environ.get("USERPROFILE", "~")) / "AppData/LocalLow/Team17/Overcooked2/OC2Modding/recordings",
+    Path(__file__).resolve().parents[1] / "recordings",
+]
 
 
 def presses(held: np.ndarray) -> int:
@@ -35,7 +39,7 @@ def summarize(ep: Episode, encode: bool) -> list[str]:
     score0, score1 = (first.get("score") or {}), (last.get("score") or {})
     fire_steps = sum(1 for s in ep.snapshots if count_fires(s) > 0)
     out = [
-        f"{ep.path.name}  {level}  来源：{ep.source}  结束：{meta.get('end')}{'（回合结束）' if ep.terminal else ''}",
+        f"{ep.path.name}  {level}  来源：{ep.source}{'（' + str(meta['policy']) + '）' if meta.get('policy') else ''}  结束：{meta.get('end')}{'（回合结束）' if ep.terminal else ''}",
         f"  {ep.n_steps} 步 = {ep.n_steps * 0.1:.1f} 秒游戏时间；分数 {score0.get('total', 0)} → {score1.get('total', 0)}，"
         f"交单 {score1.get('deliveries', 0) - score0.get('deliveries', 0)}，有火的步数 {fire_steps}",
     ]
@@ -57,13 +61,14 @@ def summarize(ep: Episode, encode: bool) -> list[str]:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("paths", type=Path, nargs="*", default=[DEFAULT_ROOT])
+    p.add_argument("paths", type=Path, nargs="*", help="一局的目录或录像根目录；默认是人类录制和模型录制的默认位置")
     p.add_argument("--encode", action="store_true", help="用编码器跑一遍，报告编码器的警告（慢一些）")
     args = p.parse_args()
 
-    episodes = [e for path in args.paths for e in find_episodes(path)]
+    paths = args.paths or [r for r in DEFAULT_ROOTS if r.is_dir()]
+    episodes = [e for path in paths for e in find_episodes(path)]
     if not episodes:
-        p.error(f"没有找到录像：{', '.join(map(str, args.paths))}")
+        p.error(f"没有找到录像：{', '.join(map(str, paths or DEFAULT_ROOTS))}")
     total = 0
     for path in episodes:
         ep = load_episode(path)
