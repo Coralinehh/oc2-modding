@@ -20,7 +20,7 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
-from .encoder import GLOBAL_DIM, MAX_CHEFS, MAX_LOOSE, MAX_ORDERS, MAX_STATIONS
+from .encoder import GLOBAL_DIM, MAX_CHEFS, MAX_LOOSE, MAX_ORDERS, MAX_STATIONS, TARGET_DIM
 from .env import CODE_LIMIT
 
 ACTION_SIZES = (9, 2, 2, 2)  # 方向、J、K、L
@@ -28,7 +28,8 @@ N_LOGITS = sum(ACTION_SIZES)
 
 # 各部分数值字段里，item 之前的自身字段数（文档 13.1 节）
 CHEF_OWN_NUMS = 14
-STATION_OWN_NUMS = 6
+STATION_OWN_NUMS = 6 + TARGET_DIM  # 位置、占地、着火、火势 + J、K 目标标记
+LOOSE_OWN_NUMS = TARGET_DIM        # J、K 目标标记
 ITEM_NUMS = 16
 ORDER_NUMS = 10
 
@@ -94,7 +95,7 @@ class OC2Net(nn.Module):
         self.order_proj = mlp([emb_dim + ORDER_NUMS, d_model, d_model])
         self.chef_proj = mlp([CHEF_OWN_NUMS + d_model, d_model, d_model])
         self.station_proj = mlp([emb_dim + STATION_OWN_NUMS + d_model, d_model, d_model])
-        self.loose_proj = mlp([d_model, d_model])
+        self.loose_proj = mlp([LOOSE_OWN_NUMS + d_model, d_model, d_model])
 
         self.type_emb = nn.Embedding(5, d_model)
         self.chef_slot_emb = nn.Embedding(MAX_CHEFS, d_model)
@@ -130,7 +131,9 @@ class OC2Net(nn.Module):
         on_top = self.item(sc[..., 1:], sn[..., STATION_OWN_NUMS:])
         stations = self.station_proj(torch.cat([self.station_emb(sc[..., 0]), sn[..., :STATION_OWN_NUMS], on_top], -1))
 
-        loose = self.loose_proj(self.item(obs["loose_codes"], obs["loose_nums"]))
+        ln = obs["loose_nums"]
+        on_floor = self.item(obs["loose_codes"], ln[..., LOOSE_OWN_NUMS:])
+        loose = self.loose_proj(torch.cat([ln[..., :LOOSE_OWN_NUMS], on_floor], -1))
 
         x = torch.cat([g, orders, chefs, stations, loose], dim=1) + self.type_emb(self.token_types)
         valid = torch.cat([

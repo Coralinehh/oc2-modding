@@ -26,8 +26,8 @@ from .encoder import (
     CHEF_CODE_COLS,
     CHEF_DIM,
     GLOBAL_DIM,
-    ITEM_CODE_COLS,
-    ITEM_DIM,
+    LOOSE_CODE_COLS,
+    LOOSE_DIM,
     MAX_CHEFS,
     MAX_LOOSE,
     MAX_ORDERS,
@@ -63,7 +63,7 @@ def observation_space() -> spaces.Dict:
         "order": _part_space(MAX_ORDERS, ORDER_DIM, ORDER_CODE_COLS),
         "chef": _part_space(MAX_CHEFS, CHEF_DIM, CHEF_CODE_COLS),
         "station": _part_space(MAX_STATIONS, STATION_DIM, STATION_CODE_COLS),
-        "loose": _part_space(MAX_LOOSE, ITEM_DIM, ITEM_CODE_COLS),
+        "loose": _part_space(MAX_LOOSE, LOOSE_DIM, LOOSE_CODE_COLS),
     }
     entries: dict[str, spaces.Space] = {"global_nums": spaces.Box(-np.inf, np.inf, (GLOBAL_DIM,), np.float32)}
     for name, part in parts.items():

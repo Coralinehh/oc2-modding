@@ -25,3 +25,9 @@ def test_fixture_encodes_cleanly(path: Path):
     assert obs.chef_mask.sum() == len(snapshot["chefs"])
     assert obs.order_mask.sum() == len(snapshot["orders"]["active"])
     assert obs.station_mask.sum() == snapshot["stations"]["count"]
+
+    # 7.3 节：除了指向手上东西的目标（灭火器），每个 J、K 目标都在某一行上打了一个标记
+    in_hand = {i["entityId"] for i in snapshot["items"] if i.get("heldBy") is not None}
+    targets = [t for c in snapshot["chefs"] for t in (c.get("jTarget"), c.get("kTarget"))
+               if t and t["entityId"] not in in_hand]
+    assert obs.station_nums[:, 6:14].sum() + obs.loose_nums[:, 0:8].sum() == len(targets)

@@ -1,8 +1,8 @@
 """把 F12 快照（OC2Modding/StateSnapshot.cs 输出的 JSON）编码成观测。
 
 观测的定义见 doc/rl_obs_encoding.zh-CN.md，编码器的实现约定见第 13 节。
-做法是先按文档拼出每一行的完整向量（item 24 维、厨师 38 维、工作台 31 维、
-订单 16 维），最后才按 13.1 节拆成编码字段和数值字段两个数组。
+做法是先按文档拼出每一行的完整向量（item 24 维、厨师 38 维、工作台 39 维、
+散放物品 32 维、订单 16 维），最后才按 13.1 节拆成编码字段和数值字段两个数组。
 """
 
 from __future__ import annotations
@@ -30,7 +30,10 @@ GLOBAL_DIM = 7
 ORDER_DIM = 16
 ITEM_DIM = 24
 CHEF_DIM = 14 + ITEM_DIM
-STATION_DIM = 7 + ITEM_DIM
+TARGET_DIM = 2 * MAX_CHEFS  # J、K 目标标记（7.3 节）：[被第 1–4 位厨师当作 J 目标, 被第 1–4 位厨师当作 K 目标]
+STATION_OWN_DIM = 7 + TARGET_DIM
+STATION_DIM = STATION_OWN_DIM + ITEM_DIM
+LOOSE_DIM = TARGET_DIM + ITEM_DIM
 
 UNLIMITED_TIME = 1000.0  # 12.2 节：无限时模式按 1000 秒算
 
@@ -38,7 +41,8 @@ UNLIMITED_TIME = 1000.0  # 12.2 节：无限时模式按 1000 秒算
 ITEM_CODE_COLS = (4, 9, 17, 19, 20, 21, 22, 23)  # 所在工作台、容器、物体 1、物体 2–6
 ORDER_CODE_COLS = tuple(range(6))  # 需求 1–6
 CHEF_CODE_COLS = tuple(14 + c for c in ITEM_CODE_COLS)
-STATION_CODE_COLS = (0,) + tuple(7 + c for c in ITEM_CODE_COLS)
+STATION_CODE_COLS = (0,) + tuple(STATION_OWN_DIM + c for c in ITEM_CODE_COLS)
+LOOSE_CODE_COLS = tuple(TARGET_DIM + c for c in ITEM_CODE_COLS)
 
 
 def T(t: float) -> list[float]:
@@ -59,10 +63,10 @@ class Observation:
     chef_nums: np.ndarray  # [4, 30]
     chef_mask: np.ndarray  # [4]
     station_codes: np.ndarray  # [48, 9]
-    station_nums: np.ndarray  # [48, 22]
+    station_nums: np.ndarray  # [48, 30]
     station_mask: np.ndarray  # [48]
     loose_codes: np.ndarray  # [64, 8]
-    loose_nums: np.ndarray  # [64, 16]
+    loose_nums: np.ndarray  # [64, 24]
     loose_mask: np.ndarray  # [64]
     warnings: list[str] = field(default_factory=list)
     """编码过程中遇到的问题，例如编码表以外的东西（编成 1）、行数超过上限。"""
@@ -136,7 +140,7 @@ def pack(rows: FullRows) -> Observation:
     order_codes, order_nums, order_mask = _pack(rows.orders, MAX_ORDERS, ORDER_DIM, ORDER_CODE_COLS)
     chef_codes, chef_nums, chef_mask = _pack(rows.chefs, MAX_CHEFS, CHEF_DIM, CHEF_CODE_COLS)
     station_codes, station_nums, station_mask = _pack(rows.stations, MAX_STATIONS, STATION_DIM, STATION_CODE_COLS)
-    loose_codes, loose_nums, loose_mask = _pack(rows.loose, MAX_LOOSE, ITEM_DIM, ITEM_CODE_COLS)
+    loose_codes, loose_nums, loose_mask = _pack(rows.loose, MAX_LOOSE, LOOSE_DIM, LOOSE_CODE_COLS)
     return Observation(
         global_nums=np.asarray(rows.global_row, dtype=np.float32),
         order_codes=order_codes, order_nums=order_nums, order_mask=order_mask,
@@ -204,20 +208,24 @@ def encode_rows(snapshot: Snapshot) -> FullRows:
             continue
         placed[sid] = _sink_item(sink, station_by_id[sid])
 
+    if len(loose) > MAX_LOOSE:
+        ctx.warn(f"散放物品有 {len(loose)} 件，超过上限 {MAX_LOOSE}，多出的丢弃")
+        loose = loose[:MAX_LOOSE]
+
+    station_flags, loose_flags = _target_flags(chefs, stations, placed, held, loose, _stack_of(snapshot), ctx)
+
     # ---- 厨师 ----
     chef_rows = [_chef_row(c, item_row(held.get(c["player"]), None, c["player"]), ctx) for c in chefs]
 
     # ---- 工作台 ----
     station_rows = [
-        _station_row(s, station_codes[s["entityId"]], item_row(placed.get(s["entityId"]), s["entityId"], None), ctx)
-        for s in stations
+        _station_row(s, station_codes[s["entityId"]], flags,
+                     item_row(placed.get(s["entityId"]), s["entityId"], None), ctx)
+        for s, flags in zip(stations, station_flags)
     ]
 
     # ---- 散放物品 ----
-    if len(loose) > MAX_LOOSE:
-        ctx.warn(f"散放物品有 {len(loose)} 件，超过上限 {MAX_LOOSE}，多出的丢弃")
-        loose = loose[:MAX_LOOSE]
-    loose_rows = [item_row(item, None, None) for item in loose]
+    loose_rows = [flags + item_row(item, None, None) for item, flags in zip(loose, loose_flags)]
 
     # ---- 订单 ----
     orders = (snapshot.get("orders") or {}).get("active") or []
@@ -340,8 +348,8 @@ def _chef_row(chef: dict, held_row: list[float], ctx: _Context) -> list[float]:
     return row
 
 
-def _station_row(station: dict, code: int, item_row: list[float], ctx: _Context) -> list[float]:
-    """一个工作台的 31 维完整向量（9.1 节）。"""
+def _station_row(station: dict, code: int, flags: list[float], item_row: list[float], ctx: _Context) -> list[float]:
+    """一个工作台的 39 维完整向量（9.1 节）。"""
     row = [0.0] * STATION_DIM
     row[0] = code
     row[1], row[2] = ctx.frame.pos(station["center"])
@@ -351,8 +359,51 @@ def _station_row(station: dict, code: int, item_row: list[float], ctx: _Context)
     row[4] = float(station.get("length", 1))
     row[5] = 1.0 if station.get("onFire") else 0.0
     row[6] = float(station.get("fireStrength") or 0.0)  # 不可燃的工作台没有这个字段
-    row[7:] = item_row
+    row[7:STATION_OWN_DIM] = flags
+    row[STATION_OWN_DIM:] = item_row
     return row
+
+
+def _stack_of(snapshot: Snapshot) -> dict:
+    """盘子堆成员的 entityId → 盘子堆的 entityId。成员不单独成行（_merge_stacks），指向成员就是指向堆。"""
+    return {member: item.get("entityId")
+            for item in snapshot.get("items") or []
+            for member in item.get("stackItems") or []}
+
+
+def _target_flags(chefs: list[dict], stations: list[dict], placed: dict[int, dict], held: dict[int, dict],
+                  loose: list[dict], stack: dict, ctx: _Context) -> tuple[list[list[float]], list[list[float]]]:
+    """J、K 目标标记（7.3 节）：第 k 位厨师的 J 目标在哪一行，那一行的第 k 位置 1；K 目标是第 MAX_CHEFS + k 位。
+
+    目标按 entityId 找行：工作台 → 工作台行；放在工作台上的物品 → 那个工作台的行；散放物品 → 散放物品行；
+    盘子堆的成员 → 堆所在的行。目标是厨师手上的东西（拿着灭火器时的 K 目标）不标。
+    """
+    station_flags = [[0.0] * TARGET_DIM for _ in stations]
+    loose_flags = [[0.0] * TARGET_DIM for _ in loose]
+    rows: dict = {}
+    for i, s in enumerate(stations):
+        rows[s["entityId"]] = station_flags[i]
+    for sid, item in placed.items():
+        # 水槽里合成的脏盘子没有 entityId，不能让 None 指到水槽
+        if sid in rows and item.get("entityId") is not None:
+            rows.setdefault(item["entityId"], rows[sid])
+    for i, item in enumerate(loose):
+        if item.get("entityId") is not None:
+            rows[item["entityId"]] = loose_flags[i]
+    in_hand = {item.get("entityId") for item in held.values()} - {None}
+
+    for k, chef in enumerate(chefs):
+        for key, offset in (("jTarget", 0), ("kTarget", MAX_CHEFS)):
+            target = chef.get(key)
+            if not target:
+                continue
+            eid = target.get("entityId")
+            eid = stack.get(eid, eid)
+            if eid in rows:
+                rows[eid][offset + k] = 1.0
+            elif eid not in in_hand:
+                ctx.warn(f"厨师 {chef.get('player')} 的 {key} {target.get('object')}（id {eid}）不在任何一行里，不标记")
+    return station_flags, loose_flags
 
 
 def _order_row(order: dict, index: int, ctx: _Context) -> list[float]:

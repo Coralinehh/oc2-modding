@@ -12,10 +12,14 @@ import pytest
 from oc2rl import T, encode, encode_rows
 from oc2rl import codes
 from oc2rl.encoder import (
-    CHEF_DIM, ITEM_DIM, MAX_CHEFS, MAX_LOOSE, MAX_ORDERS, MAX_STATIONS, ORDER_DIM, STATION_DIM,
+    CHEF_DIM, ITEM_DIM, LOOSE_DIM, MAX_CHEFS, MAX_LOOSE, MAX_ORDERS, MAX_STATIONS, ORDER_DIM, STATION_DIM,
+    STATION_OWN_DIM, TARGET_DIM,
 )
 
 CELL = 1.2
+L = TARGET_DIM       # 散放物品行里 item 的起始列（前面是 J、K 目标标记）
+S = STATION_OWN_DIM  # 工作台行里 item 的起始列
+NO_FLAGS = [0] * TARGET_DIM
 
 
 def w(x: float, z: float, y: float = 0.0) -> list[float]:
@@ -103,13 +107,13 @@ def test_station_examples():
     assert rows.warnings == []
     by_pos = {(round(r[1]), round(r[2])): r for r in rows.stations}
 
-    approx(by_pos[(-3, -3)], [2, -3, -3, 1, 1, 0, 0,
+    approx(by_pos[(-3, -3)], [2, -3, -3, 1, 1, 0, 0] + NO_FLAGS + [
                               -3, -3, 0, 0, 2, 0, 0, 0, 0, 17, 1, 0, 0, 0, 0, 0, 0, 2, 0, 4, 6, 0, 0, 0])
-    approx(by_pos[(2, 4)], [9, 2, 4, 1, 1, 0, 0,
+    approx(by_pos[(2, 4)], [9, 2, 4, 1, 1, 0, 0] + NO_FLAGS + [
                             2, 4, 0, 0, 9, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 18, 0.5, 0, 0, 0, 0, 0])
-    approx(by_pos[(-1, 4)], [4, -1, 4, 1, 1, 1, 1,
+    approx(by_pos[(-1, 4)], [4, -1, 4, 1, 1, 1, 1] + NO_FLAGS + [
                              -1, 4, 0, 0, 4, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0])
-    approx(by_pos[(0, 4)], [2, 0, 4, 1, 1, 0, 0.82] + [0] * ITEM_DIM)
+    approx(by_pos[(0, 4)], [2, 0, 4, 1, 1, 0, 0.82] + NO_FLAGS + [0] * ITEM_DIM)
 
 
 def test_station_order():
@@ -130,11 +134,12 @@ def test_chef_examples():
         chefs=[
             {"player": 0, "pos": chef_pos, "facing": [0.0, 1.0], "velocity": [0, 0, 0],
              "aimingThrow": False, "operating": False,
-             "jAction": "place", "jTarget": {"rel": [0.0, 1.0 * CELL]}, "kAction": None, "kTarget": None},
+             "jAction": "place", "jTarget": {"entityId": 1, "rel": [0.0, 1.0 * CELL]}, "kAction": None, "kTarget": None},
             {"player": 1, "pos": chef_pos, "facing": [0.79, -0.62], "velocity": [0, 0, 0],
              "aimingThrow": False, "operating": False,
-             "jAction": "pickup", "jTarget": {"rel": [1.03 * CELL, -0.21 * CELL]}, "kAction": None, "kTarget": None},
+             "jAction": "pickup", "jTarget": {"entityId": 2, "rel": [1.03 * CELL, -0.21 * CELL]}, "kAction": None, "kTarget": None},
         ],
+        stations={"list": [station(1, "Hob", -4, -2), station(2, "Counter", -3, -3)]},
         items=[pot(20, chef_pos, ["SushiRice"], "Completed", 14.4, heldBy=0)],
     )
     rows = encode_rows(snap)
@@ -198,13 +203,13 @@ def loose_item(**fields) -> dict:
 def obj1(item: dict) -> float:
     rows = encode_rows(snapshot(items=[item]))
     assert rows.warnings == []
-    return rows.loose[0][17]
+    return rows.loose[0][L + 17]
 
 
 def test_raw_ingredient_uses_next_prefab_node():
     raw_fish = loose_item(object="SushiFish", components=["ServerWorkableItem"], chopProgress=0.429,
                           nextPrefab={"object": "ChoppedSushiFish", "ingredient": "SushiFish"})
-    row = encode_rows(snapshot(items=[raw_fish])).loose[0]
+    row = encode_rows(snapshot(items=[raw_fish])).loose[0][L:]
     assert row[17] == codes.FISH
     assert row[18] == pytest.approx(0.429)
 
@@ -230,21 +235,21 @@ def test_cooker_contents_follow_cooking_state(state, progress, expected):
     basket = loose_item(object="FrierBasket", components=["ServerIngredientContainer", "ServerCookingHandler"],
                         contents=["NuggetChicken"],
                         cooking={"state": state, "progress": progress, "cookingTime": 10.0, "cookingType": "DeepFatFryer"})
-    row = encode_rows(snapshot(items=[basket])).loose[0]
+    row = encode_rows(snapshot(items=[basket])).loose[0][L:]
     assert row[9] == codes.FRYER_BASKET
     assert row[17] == expected
 
 
 def test_empty_pot_times_are_full_cook_time():
     """6.3 节：空的炊具，离熟 = 烹饪时长，离焦 = 2 × 烹饪时长。"""
-    row = encode_rows(snapshot(items=[pot(1, w(0, 0), [], "Progressing", 0.0)])).loose[0]
+    row = encode_rows(snapshot(items=[pot(1, w(0, 0), [], "Progressing", 0.0)])).loose[0][L:]
     approx(row[11:17], T(12) + T(24))
 
 
 def test_plate_contents_from_fryer():
     plate = loose_item(components=["ServerPlate"],
                        contents=["DeepFatFryer[Cooked](Potato)", "DeepFatFryer[Cooked](NuggetChicken)"])
-    row = encode_rows(snapshot(items=[plate])).loose[0]
+    row = encode_rows(snapshot(items=[plate])).loose[0][L:]
     assert (row[9], row[10], row[17], row[19]) == (codes.PLATE, 1, codes.POTATO_FRIED, codes.CHICKEN_FRIED)
 
 
@@ -253,7 +258,7 @@ def test_plate_contents_from_fryer():
     (["ServerCleanPlateStack"], 2, 0, codes.PLATE),
 ])
 def test_plate_stacks(components, stack, expected_obj1, expected_container):
-    row = encode_rows(snapshot(items=[loose_item(components=components, stackSize=stack)])).loose[0]
+    row = encode_rows(snapshot(items=[loose_item(components=components, stackSize=stack)])).loose[0][L:]
     assert (row[9], row[10], row[17]) == (expected_container, stack, expected_obj1)
 
 
@@ -268,7 +273,7 @@ def test_plate_stack_members_merge_into_stack():
     rows = encode_rows(snapshot(stations={"list": [station(1, "DryingRack", 1, 4)]}, items=[stack, *members]))
     assert rows.warnings == []
     assert rows.loose == []
-    approx(rows.stations[0][7:], [1, 4, 0, 0, 10, 0, 0, 0, 0, 17, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0])
+    approx(rows.stations[0][S:], [1, 4, 0, 0, 10, 0, 0, 0, 0, 17, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0])
 
 
 def test_dirty_stack_members_are_not_items():
@@ -277,7 +282,7 @@ def test_dirty_stack_members_are_not_items():
                        stackSize=3, stackItems=[74, 87, 94])
     rows = encode_rows(snapshot(items=[dirty]))
     assert rows.warnings == []
-    assert (rows.loose[0][10], rows.loose[0][17]) == (3, codes.DIRTY_PLATE)
+    assert (rows.loose[0][L + 10], rows.loose[0][L + 17]) == (3, codes.DIRTY_PLATE)
 
 
 def test_attached_item_without_owner_warns():
@@ -291,7 +296,7 @@ def test_unknown_things_become_1_with_warning():
         items=[loose_item(object="Burger", ingredient="BurgerBun")],
         stations={"list": [station(1, "Conveyor", 0, 0)]},
     ))
-    assert rows.loose[0][17] == codes.UNKNOWN
+    assert rows.loose[0][L + 17] == codes.UNKNOWN
     assert rows.stations[0][0] == codes.UNKNOWN
     assert len(rows.warnings) == 2
 
@@ -311,16 +316,16 @@ def test_each_item_appears_once():
     )
     rows = encode_rows(snap)
     assert rows.chefs[0][14 + 17] == codes.SEAWEED and rows.chefs[0][14 + 5] == 1   # 所在厨师 = 第 1 位
-    assert rows.stations[0][7 + 17] == codes.SEAWEED and rows.stations[0][7 + 4] == codes.COUNTER
+    assert rows.stations[0][S + 17] == codes.SEAWEED and rows.stations[0][S + 4] == codes.COUNTER
     assert len(rows.loose) == 1
-    approx(rows.loose[0][0:4], [4, 4, 5, 0])  # 位置 (4, 4) 格，速度 5 格/秒（只取 x、z）
+    approx(rows.loose[0][L:L + 4], [4, 4, 5, 0])  # 位置 (4, 4) 格，速度 5 格/秒（只取 x、z）
 
 
 def test_rotated_grid_uses_grid_axes():
     """4.1 节：用网格 0 自己的坐标轴。网格绕 y 转 90° 时，局部 +x 在世界 −z 方向。"""
     snap = snapshot(grids=[{"index": 0, "cell0Pos": [10.0, 0.0, 10.0], "rotationY": 90.0, "cellSize": [CELL, 1, CELL]}],
                     items=[loose_item(ingredient="Seaweed", pos=[10.0, 0.0, 10.0 - CELL])])
-    approx(encode_rows(snap).loose[0][0:2], [1, 0], atol=1e-9)
+    approx(encode_rows(snap).loose[0][L:L + 2], [1, 0], atol=1e-9)
 
 
 # ---------- 13.1 节：输出形式 ----------
@@ -338,15 +343,100 @@ def test_output_shapes_and_masks():
     assert (obs.order_codes.shape, obs.order_nums.shape) == ((MAX_ORDERS, 6), (MAX_ORDERS, ORDER_DIM - 6))
     assert (obs.chef_codes.shape, obs.chef_nums.shape) == ((MAX_CHEFS, 8), (MAX_CHEFS, CHEF_DIM - 8))
     assert (obs.station_codes.shape, obs.station_nums.shape) == ((MAX_STATIONS, 9), (MAX_STATIONS, STATION_DIM - 9))
-    assert (obs.loose_codes.shape, obs.loose_nums.shape) == ((MAX_LOOSE, 8), (MAX_LOOSE, ITEM_DIM - 8))
+    assert (obs.loose_codes.shape, obs.loose_nums.shape) == ((MAX_LOOSE, 8), (MAX_LOOSE, LOOSE_DIM - 8))
     assert obs.order_mask.sum() == 1 and obs.chef_mask.sum() == 2
     assert obs.station_mask.sum() == 2 and obs.loose_mask.sum() == 1
 
     total = sum(a.size for a in (obs.global_nums, obs.order_codes, obs.order_nums, obs.chef_codes, obs.chef_nums,
                                  obs.station_codes, obs.station_nums, obs.loose_codes, obs.loose_nums))
-    assert total == 3263  # 0.1 节
+    assert total == 4159  # 0.1 节
 
     assert obs.order_codes[0].tolist() == [2, 4, 10, 0, 0, 0]
     assert obs.station_codes[1, 0] == codes.HOB
     assert obs.loose_codes[0, 2] == codes.SEAWEED       # 编码字段第 3 列 = 物体 1
     assert obs.chef_nums[0, 0:2].tolist() == [1.0, 1.0]  # 玩家 0 排在第 1 行
+
+
+# ---------- 7.3 节：J、K 目标标记 ----------
+
+def chef(player: int, j: int | None = None, k: int | None = None, **extra) -> dict:
+    c = {"player": player, "pos": w(0, 0), "facing": [1, 0], "velocity": [0, 0, 0],
+         "jTarget": None if j is None else {"entityId": j, "object": f"t{j}", "rel": [CELL, 0.0]},
+         "kTarget": None if k is None else {"entityId": k, "object": f"t{k}", "rel": [CELL, 0.0]}}
+    c.update(extra)
+    return c
+
+
+def flags(*on: int) -> list[int]:
+    row = [0] * TARGET_DIM
+    for i in on:
+        row[i] = 1
+    return row
+
+
+def test_target_flags_on_station_rows():
+    """第 k 位厨师的 J 目标标在第 k 位，K 目标标在第 MAX_CHEFS + k 位；两位厨师可以瞄准同一个工作台。"""
+    snap = snapshot(
+        chefs=[chef(1, j=2, k=2), chef(0, j=2)],  # 玩家 0 是第 1 位厨师
+        stations={"list": [station(1, "Counter", 0, 0), station(2, "ChoppingBoard", 1, 0)]},
+    )
+    rows = encode_rows(snap)
+    assert rows.warnings == []
+    assert rows.stations[0][7:S] == flags()
+    assert rows.stations[1][7:S] == flags(0, 1, MAX_CHEFS + 1)
+
+
+def test_target_flags_doc_example():
+    """9.6 节：位于 (1, 0) 的空台面，第 1 位厨师的 J 目标、第 2 位厨师的 K 目标。"""
+    snap = snapshot(chefs=[chef(0, j=1), chef(1, k=1)],
+                    stations={"list": [station(1, "Counter", 1, 0, onFire=False, fireStrength=0.0)]})
+    rows = encode_rows(snap)
+    assert rows.warnings == []
+    approx(rows.stations[0], [2, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0] + [0] * ITEM_DIM)
+
+
+def test_target_item_on_station_flags_the_station():
+    snap = snapshot(chefs=[chef(0, j=10)], stations={"list": [station(1, "Counter", 0, 0)]},
+                    items=[loose_item(entityId=10, ingredient="Seaweed", onStation={"entityId": 1})])
+    rows = encode_rows(snap)
+    assert rows.warnings == []
+    assert rows.stations[0][7:S] == flags(0)
+
+
+def test_target_flags_on_loose_rows():
+    """散放物品；盘子堆的成员指向堆所在的那一行。"""
+    members = [loose_item(entityId=100 + i, components=["ServerPlate"], attached=True, contents=[]) for i in range(2)]
+    stack = loose_item(entityId=50, components=["ServerCleanPlateStack", "ServerStack"], stackSize=2,
+                       stackItems=[m["entityId"] for m in members], pos=w(3, 0))
+    snap = snapshot(chefs=[chef(0, j=101), chef(1, j=7)],
+                    items=[loose_item(entityId=7, ingredient="Seaweed"), stack, *members])
+    rows = encode_rows(snap)
+    assert rows.warnings == []
+    by_x = {round(r[L]): r for r in rows.loose}  # 用位置 x 区分两行
+    assert by_x[3][:L] == flags(0)
+    assert by_x[0][:L] == flags(1)
+
+
+def test_held_target_is_not_flagged():
+    """拿着灭火器时，K 目标是手上的灭火器本身：不标，也不报警。"""
+    snap = snapshot(chefs=[chef(0, k=5)], stations={"list": [station(1, "Counter", 0, 0)]},
+                    items=[loose_item(entityId=5, components=["ServerFireExtinguishSpray"], heldBy=0)])
+    rows = encode_rows(snap)
+    assert rows.warnings == []
+    assert rows.stations[0][7:S] == flags()
+
+
+def test_unknown_target_warns():
+    rows = encode_rows(snapshot(chefs=[chef(0, j=404)], stations={"list": [station(1, "Counter", 0, 0)]}))
+    assert len(rows.warnings) == 1
+    assert rows.stations[0][7:S] == flags()
+
+
+def test_target_flags_in_packed_output():
+    """13.1 节：标记是数值字段。工作台在数值字段第 6–13 列（前 6 列是位置、占地、着火、火势），散放物品在第 0–7 列。"""
+    snap = snapshot(chefs=[chef(0, j=1, k=7)], stations={"list": [station(1, "Counter", 0, 0)]},
+                    items=[loose_item(entityId=7, ingredient="Seaweed", pos=w(2, 2))])
+    obs = encode(snap)
+    assert obs.station_nums[0, 6:14].tolist() == flags(0)
+    assert obs.loose_nums[0, 0:8].tolist() == flags(MAX_CHEFS)
+    assert obs.loose_nums[0, 8:10].tolist() == [2, 2]  # 后面接 item 的位置
