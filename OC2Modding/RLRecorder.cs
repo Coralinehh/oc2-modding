@@ -11,7 +11,7 @@ using UnityEngine;
 namespace OC2Modding
 {
     /*
-     * Human play recorder (doc/rl_obs_encoding.zh-CN.md section 15). F1 toggles it.
+     * Human play recorder (doc/rl_recording.zh-CN.md). F1 toggles it.
      *
      * While on, every round is recorded as one episode in the same shape as an RL rollout. At
      * each step boundary (every FramesPerStep unpaused frames, in LateUpdate like RLBridge) the
@@ -297,6 +297,7 @@ namespace OC2Modding
                 Meta = new Dictionary<string, object>
                 {
                     { "format", 1 },
+                    { "source", "human" },
                     { "startedAt", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") },
                     { "framesPerStep", FramesPerStep },
                     { "frameRate", FrameRate },

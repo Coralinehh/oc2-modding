@@ -1,4 +1,4 @@
-"""人类录制的读取和编码（文档第 15 节）。录像是用 fixture 快照拼出来的，格式和 RLRecorder.cs 的输出一致。"""
+"""录制的读取和编码（doc/rl_recording.zh-CN.md）。录像是用 fixture 快照拼出来的，格式和 RLRecorder.cs 的输出一致。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def write_episode(path: Path, actions: list, end: str | None, gz: bool = True,
         (path / "steps.jsonl").write_text(text, encoding="utf-8")
     if meta:
         (path / "meta.json").write_text(json.dumps({
-            "framesPerStep": 6, "chefs": 2, "inputMode": "quantized", "end": end,
+            "source": "human", "framesPerStep": 6, "chefs": 2, "inputMode": "quantized", "end": end,
             "level": SNAPSHOTS[0]["level"]}), encoding="utf-8")
     return path
 
@@ -46,6 +46,7 @@ def test_round_end_is_terminal(tmp_path):
     assert ep.terminal and ep.n_steps == 3 and len(ep.snapshots) == 4
     assert ep.actions.shape == (3, 2, 4)
     assert ep.actions[1].tolist() == B
+    assert ep.source == "human"
 
 
 def test_stopped_episode_drops_the_unseen_last_action(tmp_path):

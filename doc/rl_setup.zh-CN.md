@@ -252,7 +252,7 @@ uv run python scripts/train_ppo.py --resume runs\<时间>\latest.pt   # 继续�
 
 | 按键 | 作用 |
 |---|---|
-| F1 | 开关人类录制：把人的操作和世界状态按训练的格式录下来，存到 `LocalLow\Team17\Overcooked2\OC2Modding\recordings\`，详见 rl_obs_encoding.zh-CN.md 第 15 节；用 `uv run python scripts/inspect_recording.py` 查看 |
+| F1 | 开关人类录制：把人的操作和世界状态按训练的格式录下来，存到 `LocalLow\Team17\Overcooked2\OC2Modding\recordings\`，详见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md)；用 `uv run python scripts/inspect_recording.py` 查看 |
 | F7 / F8 / F9 | 开寿司 1-2 / 寿司 1-3 / 激流 2-1 |
 | F10 | 重开当前关卡 |
 | F11 | 开关 RL 输入的测试脚本（驱动第 1 位厨师） |

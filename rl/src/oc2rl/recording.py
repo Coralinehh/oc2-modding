@@ -1,4 +1,4 @@
-"""读取人类录制（OC2Modding/RLRecorder.cs，游戏里按 F1）的数据，文档第 15 节。
+"""读取录制（OC2Modding/RLRecorder.cs，游戏里按 F1）的数据，见 doc/rl_recording.zh-CN.md。
 
 一局一个目录：
 - meta.json：关卡、每步帧数、输入模式、结束原因（end：done / stopped / left / bridge / quit / error）
@@ -45,6 +45,11 @@ class Episode:
     @property
     def n_steps(self) -> int:
         return len(self.actions)
+
+    @property
+    def source(self) -> str:
+        """数据来源：human（F1 人类录制）或 policy（模型）。"""
+        return self.meta.get("source", "unknown")
 
 
 def find_episodes(root: str | Path) -> list[Path]:
