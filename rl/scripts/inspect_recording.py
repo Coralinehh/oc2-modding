@@ -39,7 +39,8 @@ def summarize(ep: Episode, encode: bool) -> list[str]:
     score0, score1 = (first.get("score") or {}), (last.get("score") or {})
     fire_steps = sum(1 for s in ep.snapshots if count_fires(s) > 0)
     out = [
-        f"{ep.path.name}  {level}  来源：{ep.source}{'（' + str(meta['policy']) + '）' if meta.get('policy') else ''}  结束：{meta.get('end')}{'（回合结束）' if ep.terminal else ''}",
+        f"{ep.path.name}  {level}  来源：{ep.source}{'（' + str(meta['policy']) + '）' if meta.get('policy') else ''}"
+        f"{'  训练步 ' + str(meta['trainStep']) if 'trainStep' in meta else ''}  结束：{meta.get('end')}{'（回合结束）' if ep.terminal else ''}",
         f"  {ep.n_steps} 步 = {ep.n_steps * 0.1:.1f} 秒游戏时间；分数 {score0.get('total', 0)} → {score1.get('total', 0)}，"
         f"交单 {score1.get('deliveries', 0) - score0.get('deliveries', 0)}，有火的步数 {fire_steps}",
     ]

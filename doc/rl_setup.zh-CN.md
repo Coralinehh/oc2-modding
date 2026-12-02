@@ -239,9 +239,11 @@ uv run python scripts/smoke_bridge.py --host 192.168.1.20 --port 15777 --level 2
 uv run python scripts/train_ppo.py                         # 读 games.toml，三关随机
 uv run python scripts/train_ppo.py --levels 2              # 只练寿司 1-2（3 = 寿司 1-3，7 = 激流 2-1）
 uv run python scripts/train_ppo.py --resume runs\<时间>\latest.pt   # 继续训练
+uv run python scripts/train_ppo.py --record-every 10       # 顺便录下训练中的对局：每个游戏每 10 局录 1 局
 ```
 
-- 输出在 `rl\runs\<时间>\`：`log.csv`（每次更新一行）、`config.json`、`ckpt_*.pt`、`latest.pt`。
+- 输出在 `rl\runs\<时间>\`：`log.csv`（每次更新一行）、`config.json`、`ckpt_*.pt`、`latest.pt`，录制时还有 `recordings\`。
+- **录制**：`--record-every N` 每个游戏每 N 局录 1 局（默认 0，不录），`--record-dir` 改存放位置。录像和人类录制是同一种格式，给 world model 攒数据用；meta 里记着这一局开始时的训练步数 `trainStep` 和更新次数 `update`（对应 `ckpt_<update>.pt`）。每步约 0.3 KB，100 万步全录约 300 MB。用 `uv run python scripts/inspect_recording.py runs\<时间>\recordings` 查看，详见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md) 6.4 节。
 - Ctrl+C 会先存档再退出。
 - 所有超参数都能从命令行改，见 `uv run python scripts/train_ppo.py --help`。
 - 某个游戏掉线时训练会继续，它恢复后（重新进入地图）会自动接回来。

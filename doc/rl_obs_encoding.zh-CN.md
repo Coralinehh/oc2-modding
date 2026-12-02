@@ -884,6 +884,7 @@ obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 **多开和容错**：`make_vector_env(games, …)` 给每个游戏实例 `(host, port)` 建一个环境（实例列表通常从 `games.toml` 读，见 `bridge.load_games`），默认用 `AsyncVectorEnv`，每个环境在自己的子进程里编码观测。自动重置用 `SAME_STEP` 模式：回合结束的那一步直接返回新一局的第一帧，结束前的最后一帧放在 `info["final_obs"]`。每个环境由 `make_env` 创建，它还会：
 
 - 套上 `TimeLimit`（`max_episode_steps`）。训练默认 3000 步，即 5 分钟游戏时间，因为生存模式打得好时回合可能一直不结束。
+- 给了 `record_dir` 时套上录制层（`recording.RecordEpisodes`，放在最外层才看得到截断），每 `record_every` 局录 1 局。训练脚本用 `--record-every`、`--record-dir` 打开，见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md) 第 6 节。
 - 打开容错模式（`retry_interval`，默认 10 秒）。开局在后台线程里进行，还没开好时 `step` 立即返回占位数据（`info["placeholder"] = True`，`truncated = True`），不让其他游戏陪着等。某个游戏掉线时同样返回占位数据，并每隔 `retry_interval` 秒在后台重连、重新开局，恢复后自动接回训练。`info["offline"]` 表示还没连上或正在重连。占位数据不用于训练（`ppo.py` 里 `Rollout.valid` 为假）。
 
 直接构造 `OC2Env` 时默认不开容错（`retry_interval=None`）：同步开局，通信出错直接抛异常，冒烟测试用的就是这种方式。训练入口是 `rl/scripts/train_ppo.py`，部署和多开的步骤见 [rl_setup.zh-CN.md](rl_setup.zh-CN.md)。

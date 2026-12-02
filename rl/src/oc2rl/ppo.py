@@ -96,8 +96,12 @@ class Rollout:
 
 
 class Trainer:
-    def __init__(self, envs: gym.vector.VectorEnv, cfg: PPOConfig, run_dir: Path, resume: Path | None = None):
+    def __init__(self, envs: gym.vector.VectorEnv, cfg: PPOConfig, run_dir: Path, resume: Path | None = None,
+                 recording: bool = False):
+        """recording：环境在录制（make_vector_env 给了 record_dir）。每次 rollout 开始时把训练步数和
+        更新次数推给各环境的录制层，之后开始的局写进 meta（trainStep、update）。"""
         self.envs, self.cfg = envs, cfg
+        self.recording = recording
         self.n_envs = envs.num_envs
         self.n_chefs = envs.single_action_space.shape[0] // 4
         self.run_dir = run_dir
@@ -142,6 +146,9 @@ class Trainer:
 
         try:
             while self.global_step < cfg.total_steps:
+                if self.recording:
+                    # 子进程里的录制层拿不到训练进度，每次 rollout 推一次（一次进程间通信）
+                    envs.set_attr("live_meta", {"trainStep": self.global_step, "update": self.updates})
                 t0 = time.perf_counter()
                 rollout_phi_max = -float("inf")
                 for t in range(cfg.rollout_steps):

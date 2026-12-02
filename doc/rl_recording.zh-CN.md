@@ -379,7 +379,23 @@ uv run python scripts/record_policy.py --episodes 0                        # 不
 
 单个游戏实测：寿司 1-2 一局（1301 步）约 35 秒，相当于 3.7 倍实时速度。
 
-### 6.4 待定
+### 6.4 训练时录制
 
-- **训练时抽样录制**：`make_env` 已经支持 `record_dir`、`record_every`，还要在 `train_ppo.py` 里接上参数，从训练一开始就录，覆盖策略从差到好会经过的状态。录制层在子进程里，拿不到主进程的训练步数，meta 里先只记训练目录。
+训练时顺便录下一部分对局，覆盖策略从差到好会经过的状态：
+
+```
+cd rl
+uv run python scripts/train_ppo.py --record-every 10          # 每个游戏每 10 局录 1 局
+uv run python scripts/train_ppo.py --record-every 1 --record-dir D:\oc2_recordings
+```
+
+- 录像默认存在 `runs\<时间>\recordings\`，继续训练（`--resume`）时还写进同一个训练目录。`config.json` 里记着 `record_every`、`record_dir`。
+- 录下的动作是训练时按策略分布**采样**、实际发给游戏的动作，不是最可能的动作；meta 的 `deterministic` 为 `false`。
+- meta 额外记 `policy`（`ppo`）、`run`（训练目录）、`trainStep`（这一局开始时的训练步数）、`update`（这一局开始时已经更新了几次，checkpoint `ckpt_<update>.pt` 的编号就是它）。训练步数由主进程在每次 rollout 开始时推给各环境的录制层（`envs.set_attr("live_meta", ...)`），所以是开局之前最近一次 rollout 开始时的值，误差在一次 rollout（默认每个游戏 1024 步）以内。
+- 截断（`max_episode_steps`）的局以 `truncated` 结束，最后一个转移保留；掉线中断的局以 `error` 结束。
+- 训练结束或按 Ctrl+C 时，没打完的局以 `stopped`（或 `error`）结束。
+- 体积：每步约 0.3 KB。100 万步全录约 300 MB，`--record-every 10` 时约 30 MB。
+
+### 6.5 待定
+
 - **加载 checkpoint 录制**：`record_policy.py` 加上 `--checkpoint`，可选确定性或随机采样。

@@ -242,6 +242,8 @@ class RecordEpisodes(gym.Wrapper):
 
     - every：每 every 局录 1 局（只数真正开始了的局，加载中的占位不算）；1 = 每局都录
     - meta：写进 meta.json 的额外信息，例如 {"policy": "random"}
+    - live_meta：会变的额外信息，在每局开始时写进 meta，例如训练时的训练步数。主进程用
+      envs.set_attr("live_meta", {...}) 更新（向量环境把它设到最外层的这个 wrapper 上）
 
     一局的结束方式（meta 的 end）：
       done       回合结束；最后一行是终止状态，actions 为 null
@@ -258,6 +260,7 @@ class RecordEpisodes(gym.Wrapper):
         self.root = Path(root)
         self.every = every
         self.extra_meta = dict(meta or {})
+        self.live_meta: dict[str, Any] = {}
         self.started = 0  # 真正开始了的局数
         self.writer: EpisodeWriter | None = None
         self.finished: deque[EpisodeWriter] = deque(maxlen=100)  # 最近录完的局（无限录制时不一直涨）
@@ -271,7 +274,7 @@ class RecordEpisodes(gym.Wrapper):
                 base = self.env.unwrapped
                 self._pending = base.last_snapshot
                 self.writer = EpisodeWriter(self.root, self._pending, base.n_chefs, base.frames_per_step,
-                                            self.extra_meta)
+                                            {**self.extra_meta, **self.live_meta})
             self.started += 1
         return obs, info
 

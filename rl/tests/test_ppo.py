@@ -109,6 +109,29 @@ def test_train_async_subprocesses(tmp_path):
     assert trainer.updates >= 1 and trainer.global_step >= 8 and trainer.episodes >= 2
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_train_records_episodes_with_train_step(tmp_path, asynchronous):
+    """训练时录制：每局的 meta 里有开局时的训练步数，录下的动作就是训练时采样执行的动作。"""
+    from oc2rl.recording import find_episodes, load_episode
+
+    snapshots = [_load(p) for p in FIXTURES]
+    games = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=asynchronous, levels=(7,),
+                           max_episode_steps=3, record_dir=tmp_path / "rec", record_every=1,
+                           record_meta={"policy": "ppo"})
+    trainer = Trainer(envs, _small_config("cpu", total_steps=24), tmp_path, recording=True)
+    trainer.train()
+    envs.close()
+
+    eps = [load_episode(p) for p in find_episodes(tmp_path / "rec")]
+    truncated = [e for e in eps if e.meta["end"] == "truncated"]
+    assert len(truncated) >= trainer.episodes  # 训练统计到的每一局都录下了（另有 close 时 stopped 的）
+    assert all(e.warnings == [] and e.n_steps == 3 and e.meta["policy"] == "ppo" for e in truncated)
+    steps = [e.meta["trainStep"] for e in eps]
+    assert steps[0] == 0 and max(steps) > 0 and all(isinstance(s, int) for s in steps)
+    assert all(e.meta["end"] in ("truncated", "stopped") for e in eps)
+
+
 def test_train_survives_disconnect_and_dead_game(tmp_path):
     """一个游戏中途掉线又恢复、另一个地址根本没有游戏：训练照常完成，只用有效样本。"""
     import socket
