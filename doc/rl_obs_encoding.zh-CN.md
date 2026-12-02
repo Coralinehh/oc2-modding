@@ -792,7 +792,9 @@ RL 没有输入时，合并按钮和键盘按钮完全一样，平时玩游戏�
 
 ### 14.3 通信协议
 
-本机 TCP，端口默认 15777，可以用环境变量 `OC2RL_PORT` 修改（多开游戏并行训练时各用一个端口）。双向的消息格式相同：4 字节小端长度 + UTF-8 JSON。同一时间只接受一个连接。
+TCP。监听地址和端口在 `OC2Modding.cfg` 的 `[RL]` 里配置：`RLBridgeAddress` 默认 `127.0.0.1`（只接受本机），设为 `0.0.0.0` 可以接受局域网里的训练机器；`RLBridgePort` 默认 15777。环境变量 `OC2RL_ADDRESS`、`OC2RL_PORT` 优先于配置，同一台机器多开游戏时用 `OC2RL_PORT` 给每个实例换端口。通道没有任何认证，只在可信的局域网里打开。部署步骤见 [rl_setup.zh-CN.md](rl_setup.zh-CN.md)。
+
+双向的消息格式相同：4 字节小端长度 + UTF-8 JSON。同一时间只服务一个连接：游戏在等下一条命令时如果发现有新连接进来，就断开旧连接、改用新的。这样训练端掉线重连时，不会被一个已经失效的旧连接挡在外面。
 
 | 命令（Python → 游戏） | 作用 | 游戏何时回复 |
 |---|---|---|
@@ -832,11 +834,11 @@ RL 没有输入时，合并按钮和键盘按钮完全一样，平时玩游戏�
 | 观测 | `spaces.Dict`，13 项，对应 13.1 节的各个数组：`global_nums`，以及订单、厨师、工作台、散放物品各自的 `*_codes`、`*_nums`、`*_mask` |
 | 编码字段的范围 | `[0, 63]`，给编码表追加留余量 |
 | 动作 | `MultiDiscrete([9, 2, 2, 2] × 厨师数)`，默认 2 位厨师 |
-| 奖励 | 这一步的分数增量（`score.total`） |
+| 奖励 | 这一步的分数增量（`score.total` 的差）。构造时传入 `shaping`（`ShapingConfig`）就再加上势函数塑形奖励（`shaping.py`），单位都是分。`OC2Env` 默认不塑形；训练脚本默认塑形（`PPOConfig.shaping`，用 `--no-shaping` 关闭） |
 | `terminated` | 游戏回合结束（生存模式时间耗尽） |
 | `truncated` | 始终为假；需要限制步数时外面套 `TimeLimit` |
 | `reset` | `options={"level": 3}` 指定关卡，不指定就从 `levels`（默认三关）里随机选 |
-| `info` | 分数、步数、帧号、游戏时间、编码器警告；`reset` 还有关卡编号 |
+| `info` | 分数、步数、帧号、游戏时间、编码器警告；奖励的两部分 `score_reward`、`shaping_reward`；`potential`（这一帧的势函数 Φ，不塑形时也计算，记日志用）；`fires`（着火的工作台数）；`placeholder`、`offline`（见下文的容错模式）。`reset` 还有关卡编号 |
 
 用法：游戏开着、装好 mod、本地双人、在地图上选好生存模式（在地图或关卡里都可以），然后：
 
@@ -849,6 +851,13 @@ obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ```
 
 `rl/scripts/smoke_bridge.py` 用随机动作跑若干步，检查帧数和游戏时间是否严格对齐。`rl/tests/test_env.py` 用一个按同样协议回放 fixture 的假游戏测试通信和环境接口（包括 Gymnasium 的 `check_env`），不需要开游戏。
+
+**多开和容错**：`make_vector_env(games, …)` 给每个游戏实例 `(host, port)` 建一个环境（实例列表通常从 `games.toml` 读，见 `bridge.load_games`），默认用 `AsyncVectorEnv`，每个环境在自己的子进程里编码观测。自动重置用 `SAME_STEP` 模式：回合结束的那一步直接返回新一局的第一帧，结束前的最后一帧放在 `info["final_obs"]`。每个环境由 `make_env` 创建，它还会：
+
+- 套上 `TimeLimit`（`max_episode_steps`）。训练默认 3000 步，即 5 分钟游戏时间，因为生存模式打得好时回合可能一直不结束。
+- 打开容错模式（`retry_interval`，默认 10 秒）。开局在后台线程里进行，还没开好时 `step` 立即返回占位数据（`info["placeholder"] = True`，`truncated = True`），不让其他游戏陪着等。某个游戏掉线时同样返回占位数据，并每隔 `retry_interval` 秒在后台重连、重新开局，恢复后自动接回训练。`info["offline"]` 表示还没连上或正在重连。占位数据不用于训练（`ppo.py` 里 `Rollout.valid` 为假）。
+
+直接构造 `OC2Env` 时默认不开容错（`retry_interval=None`）：同步开局，通信出错直接抛异常，冒烟测试用的就是这种方式。训练入口是 `rl/scripts/train_ppo.py`，部署和多开的步骤见 [rl_setup.zh-CN.md](rl_setup.zh-CN.md)。
 
 ### 14.6 实测
 
@@ -865,5 +874,4 @@ obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ### 14.7 待定
 
 - **提速**：降低分辨率和画质、减少渲染。开局的菜谱弹窗已经跳过，还剩 2 秒游戏时间的 Ready，暂时不动。
-- **多开并行**：每个游戏用不同的 `OC2RL_PORT`，Python 端用 Gymnasium 的向量环境包装。
 - **可复现**：仓库里的 `FixedRNG`（配置项 `FixedMenuRNG`）可以固定随机种子，它能不能让同一关每局的订单序列相同，还要验证。

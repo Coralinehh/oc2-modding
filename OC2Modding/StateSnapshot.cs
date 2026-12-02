@@ -1112,7 +1112,7 @@ namespace OC2Modding
 
         /*
          * List the top-level parts of a recipe, keeping processing wrappers, e.g.
-         *   ["CookingStep_Fry[Cooked](Potato)", "NuggetChicken"]
+         *   ["Pot[Cooked](SushiRice)", "Seaweed", "SushiFish"]
          * A plain composite root is the plate's contents, so its children are listed one per entry.
          */
         private static List<string> DescribeContents(AssembledDefinitionNode root, bool optional)
