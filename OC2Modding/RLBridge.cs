@@ -374,6 +374,10 @@ namespace OC2Modding
                 Disconnect();
             }
 
+            // The recorder drives the same inputs and frame timing: end it (restoring its settings)
+            // before saving the settings this connection will restore on disconnect
+            RLRecorder.StopFor("bridge");
+
             client = c;
             stream = c.GetStream();
             phase = Phase.AwaitCommand;

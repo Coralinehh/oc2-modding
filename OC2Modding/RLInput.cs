@@ -18,6 +18,10 @@ namespace OC2Modding
      *
      * F11 toggles RL driving. With no Python bridge yet, the prototype drives chef 0 with a
      * built-in looping test script; turning it off clears all RL input.
+     *
+     * HumanMuted (set by RLRecorder while it records) hides the keyboard half from the game, so
+     * the chef only does what was written through SetAction; the recorder reads the keyboard
+     * half itself (HumanIsDown / HumanValue) and quantizes it to RL actions.
      */
     public static class RLInput
     {
@@ -63,6 +67,9 @@ namespace OC2Modding
         private static readonly Dictionary<PlayerControls, ChefInput> chefs = new Dictionary<PlayerControls, ChefInput>();
 
         private static bool driving = false;
+
+        /* While true the merged inputs ignore the keyboard half (see the class comment) */
+        public static bool HumanMuted = false;
         private static bool savedRunInBackground;
         private static float scriptStart;
 
@@ -92,7 +99,7 @@ namespace OC2Modding
                 }
             }
 
-            if (driving && !RLBridge.Active)
+            if (driving && !RLBridge.Active && !RLRecorder.Recording)
             {
                 RunTestScript();
             }
@@ -260,7 +267,13 @@ namespace OC2Modding
 
         public override bool IsDown()
         {
-            return base.IsDown() || (human != null && human.IsDown());
+            return base.IsDown() || (!RLInput.HumanMuted && HumanIsDown());
+        }
+
+        /* The keyboard half alone, whether or not it is muted */
+        public bool HumanIsDown()
+        {
+            return human != null && human.IsDown();
         }
     }
 
@@ -277,7 +290,13 @@ namespace OC2Modding
 
         public override float GetValue()
         {
-            return Mathf.Clamp(base.GetValue() + (human != null ? human.GetValue() : 0f), -1f, 1f);
+            return Mathf.Clamp(base.GetValue() + (RLInput.HumanMuted ? 0f : HumanValue()), -1f, 1f);
+        }
+
+        /* The keyboard half alone, whether or not it is muted */
+        public float HumanValue()
+        {
+            return human != null ? human.GetValue() : 0f;
         }
     }
 }

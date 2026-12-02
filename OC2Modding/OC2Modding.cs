@@ -85,12 +85,20 @@ namespace OC2Modding
             RLInput.Update();
             RLLevel.Update();
             StateSnapshot.Update();
+            RLRecorder.Update();
         }
 
         private void LateUpdate()
         {
             if (OC2Config.Config.DisableAllMods) return;
+            RLRecorder.LateUpdate();
             RLBridge.LateUpdate();
+        }
+
+        private void OnApplicationQuit()
+        {
+            if (OC2Config.Config.DisableAllMods) return;
+            RLRecorder.Shutdown(); // finish the episode being recorded and flush its files
         }
 
         private void FixedUpdate()
@@ -107,6 +115,7 @@ namespace OC2Modding
             ArchipelagoLoginGUI.OnGUI();
             ArchipelagoCommandGUI.OnGUI();
             FixedRNG.OnGUI();
+            RLRecorder.OnGUI();
         }
     }
 }
