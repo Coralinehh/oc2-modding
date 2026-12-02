@@ -56,6 +56,45 @@ def test_valid_plate_counts_full():
     assert potential(snap([plate], [FISH_SUSHI])) == pytest.approx(30.0)
 
 
+def test_partial_plate_gets_small_bonus_only():
+    """没装完的盘子：装盘前的进度 + 一点；拆在几个盘子里远不如装成一盘。"""
+    partial = {"components": ["ServerPlate"], "contents": ["Seaweed", "Pot[Cooked](SushiRice)"]}
+    assert potential(snap([partial], [FISH_SUSHI])) == pytest.approx(10 * ((0.5 + 0.1) + (0.7 + 0.1)))
+
+    plates = [{"components": ["ServerPlate"], "contents": [d]} for d in FISH_SUSHI]
+    split = potential(snap(plates, [FISH_SUSHI]))
+    whole = potential(snap([{"components": ["ServerPlate"], "contents": FISH_SUSHI}], [FISH_SUSHI]))
+    assert split == pytest.approx(10 * (0.6 + 0.8 + 0.7))
+    assert whole - split == pytest.approx(9.0)
+
+
+def test_plating_never_lowers_potential():
+    """装进没装完的盘子比放在外面高，装完又比没装完高。"""
+    loose = snap([{"ingredient": "Seaweed"}], [FISH_SUSHI])
+    on_plate = snap([{"components": ["ServerPlate"], "contents": ["Seaweed"]}], [FISH_SUSHI])
+    assert potential(on_plate) > potential(loose)
+
+    prawn = ["SushiPrawn"]  # 单成分订单：装上就是完整的一道菜
+    done = snap([{"components": ["ServerPlate"], "contents": prawn}], [prawn])
+    assert potential(done) == pytest.approx(10.0)
+
+
+def test_overcooking_decays_to_burnt():
+    """煮好后还在锅里：从“煮好”线性降到 0，烧焦时正好接上。"""
+    def pot(state: str, progress: float) -> dict:
+        return {"cooking": {"state": state, "progress": progress, "cookingTime": 12.0}, "contents": ["SushiRice"]}
+
+    values = [potential(snap([pot(s, p)], [FISH_SUSHI]))
+              for s, p in [("Completed", 12.0), ("Completed", 15.0), ("OverDoing", 18.0), ("OverDoing", 23.9),
+                           ("Ruined", 24.0)]]
+    assert values[0] == pytest.approx(10 * 0.7)
+    assert values[2] == pytest.approx(10 * 0.7 * 0.5)
+    assert values == sorted(values, reverse=True)
+    assert values[-2] == pytest.approx(0.0, abs=0.1) and values[-1] == 0.0
+    # 刚煮好时略超 cookingTime 一点点不会跳变
+    assert potential(snap([pot("Completed", 12.1)], [FISH_SUSHI])) == pytest.approx(10 * 0.7 * (1 - 0.1 / 12))
+
+
 def test_invalid_plate_counts_as_unplated():
     plate = {"components": ["ServerPlate"], "contents": ["SushiFish", "SushiFish"]}
     # 一张鱼寿司只要 1 条鱼：两条鱼的盘子不合法，按切好的算，而且只取 1 条
