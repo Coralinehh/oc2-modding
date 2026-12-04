@@ -49,7 +49,7 @@ class PPOConfig:
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     # 网络
     d_model: int = 128
-    n_layers: int = 2
+    n_layers: int = 4
     n_heads: int = 4
 
 

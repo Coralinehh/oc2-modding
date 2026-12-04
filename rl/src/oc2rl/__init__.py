@@ -3,6 +3,7 @@
 from .bridge import BridgeError, GameBridge
 from .encoder import NO_ENTITY_ID, Observation, T, encode, merge_stacks
 from .env import OC2Env, actions_to_onehot
+from .model import BackboneOutput, BiasedTransformer, OC2Backbone, OC2Net
 from .schema import (
     CHEF_SCHEMA,
     CODE_LIMIT,
@@ -18,9 +19,9 @@ from .schema import (
 )
 
 __all__ = [
-    "BridgeError", "CHEF_SCHEMA", "CODE_LIMIT", "ENTITY_SCHEMAS", "Field",
-    "GLOBAL_SCHEMA", "GameBridge", "ITEM_SCHEMA", "LOOSE_SCHEMA",
-    "NO_ENTITY_ID", "OC2Env", "ORDER_SCHEMA", "Observation", "PartSchema",
-    "STATION_SCHEMA", "T", "TOTAL_OBS_DIM", "actions_to_onehot", "encode",
-    "merge_stacks",
+    "BackboneOutput", "BiasedTransformer", "BridgeError", "CHEF_SCHEMA",
+    "CODE_LIMIT", "ENTITY_SCHEMAS", "Field", "GLOBAL_SCHEMA", "GameBridge",
+    "ITEM_SCHEMA", "LOOSE_SCHEMA", "NO_ENTITY_ID", "OC2Backbone", "OC2Env",
+    "OC2Net", "ORDER_SCHEMA", "Observation", "PartSchema", "STATION_SCHEMA",
+    "T", "TOTAL_OBS_DIM", "actions_to_onehot", "encode", "merge_stacks",
 ]
