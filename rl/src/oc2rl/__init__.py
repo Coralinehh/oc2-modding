@@ -17,11 +17,30 @@ from .schema import (
     Field,
     PartSchema,
 )
+from .wm_data import (
+    EncodedEpisode,
+    WMTransitionStore,
+    align_loose_and_spawn,
+    encode_episode,
+    load_encoded_episodes,
+    split_episodes,
+)
+from .world_model import (
+    EdgeHead,
+    LossConfig,
+    OC2Decoder,
+    OC2Dynamics,
+    OC2WorldModel,
+    WorldModelPred,
+)
 
 __all__ = [
     "BackboneOutput", "BiasedTransformer", "BridgeError", "CHEF_SCHEMA",
-    "CODE_LIMIT", "ENTITY_SCHEMAS", "Field", "GLOBAL_SCHEMA", "GameBridge",
-    "ITEM_SCHEMA", "LOOSE_SCHEMA", "NO_ENTITY_ID", "OC2Backbone", "OC2Env",
-    "OC2Net", "ORDER_SCHEMA", "Observation", "PartSchema", "STATION_SCHEMA",
-    "T", "TOTAL_OBS_DIM", "actions_to_onehot", "encode", "merge_stacks",
+    "CODE_LIMIT", "ENTITY_SCHEMAS", "EdgeHead", "EncodedEpisode", "Field",
+    "GLOBAL_SCHEMA", "GameBridge", "ITEM_SCHEMA", "LOOSE_SCHEMA", "LossConfig",
+    "NO_ENTITY_ID", "OC2Backbone", "OC2Decoder", "OC2Dynamics", "OC2Env",
+    "OC2Net", "OC2WorldModel", "ORDER_SCHEMA", "Observation", "PartSchema",
+    "STATION_SCHEMA", "T", "TOTAL_OBS_DIM", "WMTransitionStore",
+    "WorldModelPred", "actions_to_onehot", "align_loose_and_spawn", "encode",
+    "encode_episode", "load_encoded_episodes", "merge_stacks", "split_episodes",
 ]
