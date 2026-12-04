@@ -1,0 +1,1670 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>oc2rl 观测编码器架构与状态说明</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #f0f4f9;
+    --border: #dfe6f0;
+    --border-strong: #c2cfe0;
+    --text: #142033;
+    --text-muted: #55657d;
+    --accent: #2563eb;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 10px rgba(20, 32, 51, 0.06);
+
+    /* Field semantic colors */
+    --c-obj: #7c3aed;
+    --c-obj-bg: #f3e8ff;
+    --c-station: #0284c7;
+    --c-station-bg: #e0f2fe;
+    --c-spatial: #059669;
+    --c-spatial-bg: #d1fae5;
+    --c-time: #d97706;
+    --c-time-bg: #fef3c7;
+    --c-flag: #db2777;
+    --c-flag-bg: #fce7f3;
+    --c-warn: #dc2626;
+    --c-warn-bg: #fee2e2;
+  }
+
+  [data-theme="dark"] {
+    --bg: #0d121b;
+    --surface: #151c28;
+    --surface-2: #1c2636;
+    --border: #283549;
+    --border-strong: #3b4c66;
+    --text: #e6edf7;
+    --text-muted: #93a4bc;
+    --accent: #60a5fa;
+    --accent-soft: #1d2f4d;
+    --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+
+    --c-obj: #c084fc;
+    --c-obj-bg: #321f4d;
+    --c-station: #38bdf8;
+    --c-station-bg: #133246;
+    --c-spatial: #34d399;
+    --c-spatial-bg: #12382c;
+    --c-time: #fbbf24;
+    --c-time-bg: #3f2f12;
+    --c-flag: #f472b6;
+    --c-flag-bg: #441c33;
+    --c-warn: #f87171;
+    --c-warn-bg: #451a1d;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  code, pre, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace;
+  }
+  code {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 0.88em;
+  }
+
+  /* Top nav */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .brand-badge {
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .nav-links {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .nav-links a {
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .nav-links a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  /* Layout */
+  .container {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 28px 24px 72px;
+  }
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 28px;
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 26px;
+    letter-spacing: -0.02em;
+  }
+  .hero p {
+    margin: 0 0 20px;
+    color: var(--text-muted);
+    max-width: 920px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
+  }
+  .kpi {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .kpi-val {
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--accent);
+    line-height: 1.2;
+  }
+  .kpi-label {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 4px;
+  }
+  .kpi-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  /* Section */
+  section {
+    margin-bottom: 32px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .sec-desc {
+    color: var(--text-muted);
+    font-size: 13.5px;
+    margin: 0;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+  }
+
+  /* Pipeline section */
+  .pipeline-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 980px) {
+    .pipeline-wrap { grid-template-columns: 1fr; }
+  }
+  .svg-box {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-2);
+    padding: 12px;
+  }
+  .pipe-node {
+    cursor: pointer;
+    transition: transform 0.12s;
+  }
+  .pipe-node rect {
+    fill: var(--surface);
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+    rx: 10;
+    transition: stroke 0.15s, fill 0.15s, stroke-width 0.15s;
+  }
+  .pipe-node:hover rect {
+    stroke: var(--accent);
+    stroke-width: 2;
+  }
+  .pipe-node.active rect {
+    fill: var(--accent-soft);
+    stroke: var(--accent);
+    stroke-width: 2.4;
+  }
+  .pipe-node text {
+    fill: var(--text);
+    pointer-events: none;
+  }
+  .pipe-node .sub {
+    fill: var(--text-muted);
+    font-size: 11px;
+  }
+  .stage-box {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-dasharray: 5 4;
+    rx: 12;
+  }
+  .stage-label {
+    fill: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .edge {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-width: 1.6;
+  }
+  .detail-panel {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .detail-panel h3 {
+    margin: 0 0 6px;
+    font-size: 16px;
+  }
+  .detail-tag {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    margin-bottom: 10px;
+  }
+  .detail-kv {
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13.5px;
+  }
+  .detail-kv li {
+    margin-bottom: 8px;
+    padding-left: 12px;
+    border-left: 2px solid var(--border-strong);
+  }
+  .detail-kv strong { color: var(--text); }
+
+  /* Tabs & legend */
+  .tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .tab-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+    font-size: 12px;
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  /* Slot strip */
+  .part-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 14px;
+    font-size: 13px;
+  }
+  .slot-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 14px;
+  }
+  .slot {
+    min-width: 44px;
+    padding: 6px 6px;
+    border-radius: 8px;
+    border: 1.5px solid transparent;
+    cursor: pointer;
+    text-align: center;
+    transition: transform 0.1s, box-shadow 0.1s, border-color 0.15s;
+    user-select: none;
+  }
+  .slot:hover { transform: translateY(-2px); }
+  .slot.selected {
+    box-shadow: 0 0 0 2.5px var(--accent);
+    transform: translateY(-2px);
+  }
+  .slot.dimmed { opacity: 0.28; }
+  .slot-idx { font-size: 10px; opacity: 0.78; font-weight: 700; }
+  .slot-name { font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .slot-sub { font-size: 9.5px; opacity: 0.8; }
+
+  .cat-obj { background: var(--c-obj-bg); color: var(--c-obj); border-color: color-mix(in srgb, var(--c-obj) 35%, transparent); }
+  .cat-station { background: var(--c-station-bg); color: var(--c-station); border-color: color-mix(in srgb, var(--c-station) 35%, transparent); }
+  .cat-spatial { background: var(--c-spatial-bg); color: var(--c-spatial); border-color: color-mix(in srgb, var(--c-spatial) 35%, transparent); }
+  .cat-time { background: var(--c-time-bg); color: var(--c-time); border-color: color-mix(in srgb, var(--c-time) 35%, transparent); }
+  .cat-flag { background: var(--c-flag-bg); color: var(--c-flag); border-color: color-mix(in srgb, var(--c-flag) 35%, transparent); }
+
+  .slot-inspector {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px 18px;
+    font-size: 13px;
+  }
+  .slot-inspector .lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .slot-inspector .val { font-weight: 600; margin-top: 2px; }
+
+  /* Filter pills */
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .pill.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  tr:hover td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Item branches */
+  .branch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .branch-card {
+    border: 1.5px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .branch-card:hover { border-color: var(--accent); }
+  .branch-card.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .branch-title { font-weight: 700; font-size: 13.5px; margin-bottom: 4px; }
+  .branch-cond { font-size: 11.5px; color: var(--text-muted); }
+
+  /* Two-column utilities */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 18px;
+  }
+
+  /* Time encoding sandbox */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 0 16px;
+  }
+  .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .bar-track {
+    height: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .bar-fill {
+    height: 100%;
+    background: var(--c-time);
+    border-radius: 999px;
+    transition: width 0.08s;
+  }
+  .t-channel { margin-bottom: 10px; font-size: 13px; }
+  .t-head { display: flex; justify-content: space-between; }
+
+  /* Code tables search */
+  .search-input {
+    width: 100%;
+    max-width: 340px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .search-input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+
+  /* Coverage status pills */
+  .st-yes { background: var(--c-spatial-bg); color: var(--c-spatial); }
+  .st-pre { background: var(--c-station-bg); color: var(--c-station); }
+  .st-no  { background: var(--c-warn-bg); color: var(--c-warn); }
+
+  .callout {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--c-time);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 13px;
+    margin-top: 14px;
+  }
+  .footer-note {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    margin-top: 40px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span>oc2rl 观测编码器架构图</span>
+      <span class="brand-badge">Schema 重构版</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#pipeline">1. 流水线</a>
+      <a href="#vectors">2. 状态向量布局</a>
+      <a href="#item-tree">3. 物品归属与判别</a>
+      <a href="#transforms">4. 数学变换</a>
+      <a href="#codes">5. 编码表</a>
+      <a href="#refactor">6. 快照覆盖与耦合点</a>
+    </nav>
+    <button class="theme-btn" id="themeToggle" type="button">切换深色模式</button>
+  </div>
+</header>
+
+<main class="container">
+  <!-- Hero -->
+  <section class="hero">
+    <h1>Overcooked! 2 强化学习观测编码器 — 当前实现全景</h1>
+    <p>
+      本页完整还原重构后的 <code>rl/src/oc2rl/schema.py</code>、<code>encoder.py</code> 与 <code>codes.py</code>：以显式 <code>PartSchema</code> 为单一数据源，直接按命名切片写入 <code>Observation</code>（新增厨师 <code>prev_J/K/L</code> 按键状态），并解耦了 <code>env.py</code> / <code>model.py</code> / <code>shaping.py</code>。
+    </p>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">4,171</div>
+        <div class="kpi-label">总特征维度</div>
+        <div class="kpi-sub">7 + 5×16 + 4×41 + 48×39 + 64×32</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">122</div>
+        <div class="kpi-label">下游 Transformer Token</div>
+        <div class="kpi-sub">1 全局 + 5 订单 + 4 厨师 + 48 台 + 64 散放</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">24 维</div>
+        <div class="kpi-label">统一 Item 向量（三处复用）</div>
+        <div class="kpi-sub">8 个离散编码 + 16 个连续数值</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">23 / 19</div>
+        <div class="kpi-label">物体表 / 工作台表（上限 64）</div>
+        <div class="kpi-sub">0 = 空/补位，1 = 未知，只追加不改号</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">Schema 驱动</div>
+        <div class="kpi-label">schema.py → encode()</div>
+        <div class="kpi-sub">零魔法下标，直接写入 codes / nums / mask</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 1: Pipeline -->
+  <section id="pipeline">
+    <div class="sec-head">
+      <h2><span class="sec-num">1</span>端到端编码流水线（点击节点查看详情）</h2>
+      <p class="sec-desc">输入为游戏端 <code>StateSnapshot.cs</code> 采集的 JSON 快照，输出为拆分后的 <code>Observation</code></p>
+    </div>
+    <div class="card">
+      <div class="pipeline-wrap">
+        <div class="svg-box">
+          <svg id="pipelineSvg" viewBox="0 0 820 520" width="100%" style="min-width:680px;display:block">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" style="fill:var(--border-strong)"/>
+              </marker>
+            </defs>
+
+            <!-- Stage outlines -->
+            <rect x="12" y="10" width="796" height="62" class="stage-box"/>
+            <text x="24" y="27" class="stage-label">输入快照（StateSnapshot.cs）</text>
+
+            <rect x="12" y="84" width="796" height="176" class="stage-box"/>
+            <text x="24" y="101" class="stage-label">阶段 A：上下文构建与预处理（encode() 前半段）</text>
+
+            <rect x="12" y="272" width="796" height="104" class="stage-box"/>
+            <text x="24" y="289" class="stage-label">阶段 B：按 schema.py 命名切片直接写入预分配数组</text>
+
+            <rect x="12" y="392" width="796" height="116" class="stage-box"/>
+            <text x="24" y="409" class="stage-label">阶段 C：输出 Observation（含 loose_ids）与下游消费</text>
+
+            <!-- Edges -->
+            <path d="M 410 64 L 410 83" class="edge" marker-end="url(#arr)"/>
+            <path d="M 584 140 L 598 140" class="edge" marker-end="url(#arr)"/>
+            <path d="M 291 166 L 291 188" class="edge" marker-end="url(#arr)"/>
+            <path d="M 696 166 L 696 188" class="edge" marker-end="url(#arr)"/>
+            <path d="M 410 217 L 438 217" class="edge" marker-end="url(#arr)"/>
+
+            <path d="M 108 166 L 108 268" class="edge" marker-end="url(#arr)"/>
+            <path d="M 305 244 L 305 268" class="edge" marker-end="url(#arr)"/>
+            <path d="M 616 244 L 616 268" class="edge" marker-end="url(#arr)"/>
+
+            <path d="M 410 376 L 410 385 L 167 385 L 167 420" class="edge" marker-end="url(#arr)"/>
+            <path d="M 306 456 L 340 456" class="edge" marker-end="url(#arr)"/>
+            <path d="M 554 456 L 588 456" class="edge" marker-end="url(#arr)"/>
+
+            <!-- Input node -->
+            <g class="pipe-node" data-node="snapshot">
+              <rect x="170" y="30" width="480" height="34"/>
+              <text x="410" y="51" text-anchor="middle" font-size="13" font-weight="700">JSON 快照：flow / score / orders / chefs / grids / stations / washing / items</text>
+            </g>
+
+            <!-- Stage A nodes -->
+            <g class="pipe-node active" data-node="frame">
+              <rect x="28" y="114" width="160" height="52"/>
+              <text x="108" y="136" text-anchor="middle" font-size="12.5" font-weight="700">Frame 坐标系</text>
+              <text x="108" y="153" text-anchor="middle" class="sub">基于 grids[0] 转格子</text>
+            </g>
+
+            <g class="pipe-node" data-node="sort_entities">
+              <rect x="202" y="114" width="178" height="52"/>
+              <text x="291" y="136" text-anchor="middle" font-size="12.5" font-weight="700">厨师 &amp; 工作台排序</text>
+              <text x="291" y="153" text-anchor="middle" class="sub">chefs ≤ 4, stations ≤ 48</text>
+            </g>
+
+            <g class="pipe-node" data-node="merge_stacks">
+              <rect x="396" y="114" width="188" height="52"/>
+              <text x="490" y="136" text-anchor="middle" font-size="12.5" font-weight="700">merge_stacks()</text>
+              <text x="490" y="153" text-anchor="middle" class="sub">公共预处理：合并盘子堆</text>
+            </g>
+
+            <g class="pipe-node" data-node="assign_items">
+              <rect x="600" y="114" width="192" height="52"/>
+              <text x="696" y="136" text-anchor="middle" font-size="12.5" font-weight="700">_assign_items() 归属分流</text>
+              <text x="696" y="153" text-anchor="middle" class="sub">held / placed / loose ≤ 64</text>
+            </g>
+
+            <g class="pipe-node" data-node="sink_item">
+              <rect x="200" y="190" width="210" height="54"/>
+              <text x="305" y="213" text-anchor="middle" font-size="12.5" font-weight="700">_sink_item() 水槽合成</text>
+              <text x="305" y="230" text-anchor="middle" class="sub">washing 脏盘合成虚拟 item</text>
+            </g>
+
+            <g class="pipe-node" data-node="target_flags">
+              <rect x="440" y="190" width="352" height="54"/>
+              <text x="616" y="213" text-anchor="middle" font-size="12.5" font-weight="700">_write_target_flags() J/K 目标反标</text>
+              <text x="616" y="230" text-anchor="middle" class="sub">entityId(含堆成员映射) → 直写工作台/散放行 8 维标志</text>
+            </g>
+
+            <!-- Stage B nodes -->
+            <g class="pipe-node" data-node="row_global">
+              <rect x="28" y="302" width="128" height="60"/>
+              <text x="92" y="327" text-anchor="middle" font-size="12.5" font-weight="700">全局行</text>
+              <text x="92" y="346" text-anchor="middle" class="sub">1 × 7 维</text>
+            </g>
+            <g class="pipe-node" data-node="row_order">
+              <rect x="168" y="302" width="136" height="60"/>
+              <text x="236" y="327" text-anchor="middle" font-size="12.5" font-weight="700">订单行</text>
+              <text x="236" y="346" text-anchor="middle" class="sub">≤5 × 16 维</text>
+            </g>
+            <g class="pipe-node" data-node="row_chef">
+              <rect x="316" y="302" width="148" height="60"/>
+              <text x="390" y="327" text-anchor="middle" font-size="12.5" font-weight="700">厨师行 (+Item)</text>
+              <text x="390" y="346" text-anchor="middle" class="sub">≤4 × (17+24)</text>
+            </g>
+            <g class="pipe-node" data-node="row_station">
+              <rect x="476" y="302" width="160" height="60"/>
+              <text x="556" y="327" text-anchor="middle" font-size="12.5" font-weight="700">工作台行 (+Item)</text>
+              <text x="556" y="346" text-anchor="middle" class="sub">≤48 × (7+8+24)</text>
+            </g>
+            <g class="pipe-node" data-node="row_loose">
+              <rect x="648" y="302" width="144" height="60"/>
+              <text x="720" y="327" text-anchor="middle" font-size="12.5" font-weight="700">散放行 (+Item)</text>
+              <text x="720" y="346" text-anchor="middle" class="sub">≤64 × (8+24)</text>
+            </g>
+
+            <!-- Stage C nodes -->
+            <g class="pipe-node" data-node="pack">
+              <rect x="28" y="422" width="278" height="68"/>
+              <text x="167" y="448" text-anchor="middle" font-size="13" font-weight="700">schema.py → Observation</text>
+              <text x="167" y="468" text-anchor="middle" class="sub">预分配零填充 + 命名切片直写 codes / nums / mask</text>
+            </g>
+            <g class="pipe-node" data-node="env">
+              <rect x="342" y="422" width="212" height="68"/>
+              <text x="448" y="448" text-anchor="middle" font-size="13" font-weight="700">OC2Env &amp; recording.py</text>
+              <text x="448" y="468" text-anchor="middle" class="sub">to_dict() → Gymnasium Dict</text>
+            </g>
+            <g class="pipe-node" data-node="model">
+              <rect x="590" y="422" width="202" height="68"/>
+              <text x="691" y="448" text-anchor="middle" font-size="13" font-weight="700">OC2Net (model.py)</text>
+              <text x="691" y="468" text-anchor="middle" class="sub">共享嵌入 + ItemEncoder → 122 Tokens</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside class="detail-panel" id="nodeDetail">
+          <!-- Populated by JS -->
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: Vector Layout Inspector -->
+  <section id="vectors">
+    <div class="sec-head">
+      <h2><span class="sec-num">2</span>各部分状态向量布局浏览器（悬停或点击任意槽位）</h2>
+      <p class="sec-desc">直观查看「完整行下标」如何拆分为 <code>*_codes</code> 与 <code>*_nums</code>，以及每一维编码的原始状态</p>
+    </div>
+    <div class="card">
+      <div class="tabs" id="vectorTabs"></div>
+
+      <div class="legend">
+        <span class="leg-item"><span class="dot" style="background:var(--c-obj)"></span>物体编码 (int64 → obj_emb)</span>
+        <span class="leg-item"><span class="dot" style="background:var(--c-station)"></span>工作台编码 (int64 → station_emb)</span>
+        <span class="leg-item"><span class="dot" style="background:var(--c-spatial)"></span>空间 / 物理数值 (Frame)</span>
+        <span class="leg-item"><span class="dot" style="background:var(--c-time)"></span>截断时间编码 T(t)</span>
+        <span class="leg-item"><span class="dot" style="background:var(--c-flag)"></span>标志 / 进度 / 数量 / One-hot</span>
+      </div>
+
+      <div class="part-summary" id="partSummary"></div>
+      <div class="slot-strip" id="slotStrip"></div>
+      <div class="slot-inspector" id="slotInspector"></div>
+
+      <div class="filter-bar" id="tableFilter">
+        <span style="font-size:12px;color:var(--text-muted)">过滤表格：</span>
+        <button class="pill active" data-filter="all" type="button">全部字段</button>
+        <button class="pill" data-filter="code" type="button">仅离散编码 (*_codes)</button>
+        <button class="pill" data-filter="num" type="button">仅连续数值 (*_nums)</button>
+        <button class="pill" data-filter="own" type="button">仅自身字段</button>
+        <button class="pill" data-filter="item" type="button">仅嵌套 Item (24维)</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>完整列</th>
+              <th>拆分位置</th>
+              <th>类别</th>
+              <th>状态含义</th>
+              <th>来源快照与变换规则</th>
+              <th>归属</th>
+            </tr>
+          </thead>
+          <tbody id="vectorTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Item Ownership & 7-Branch Tree -->
+  <section id="item-tree">
+    <div class="sec-head">
+      <h2><span class="sec-num">3</span>物品唯一归属与 <code>_item_row()</code> 7 路互斥判定</h2>
+      <p class="sec-desc">点击下方任意物品分支，查看该类型物品会点亮 24 维 Item 向量中的哪些槽位</p>
+    </div>
+    <div class="card">
+      <div class="callout" style="margin-top:0;margin-bottom:16px;border-left-color:var(--accent)">
+        <strong>物品唯一性原则：</strong>经过 <code>merge_stacks()</code> 吸收干净盘子堆成员后，遍历全部物品，按优先级归入且仅归入一处：
+        <code>① item.heldBy 在厨师列表 → held[player]（写入厨师行）</code> ＞
+        <code>② item.onStation.entityId 在工作台列表 → placed[sid]（写入工作台行）</code> ＞
+        <code>③ 其余 → loose（写入散放行，若 attached=true 则记 warning）</code>。
+        之后再扫描 <code>snapshot.washing</code>，为 <code>plateCount &gt; 0</code> 且台上无物品的水槽合成虚拟脏盘放入 <code>placed[sid]</code>。
+      </div>
+
+      <div class="branch-grid" id="branchGrid"></div>
+      <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="branchCaption"></div>
+      <div class="slot-strip" id="branchItemStrip"></div>
+    </div>
+  </section>
+
+  <!-- Section 4: Math Transforms -->
+  <section id="transforms">
+    <div class="sec-head">
+      <h2><span class="sec-num">4</span>核心数学变换：时间编码 <code>T(t)</code> 与坐标系 <code>Frame</code></h2>
+      <p class="sec-desc">所有空间量统一转为网格 0 格子单位，所有剩余时间统一采用 3 尺度截断编码</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:16px">截断多尺度时间编码 <code>T(t)</code> 交互演示</h3>
+        <p style="margin:0;font-size:13px;color:var(--text-muted)">
+          用于：回合剩余时间、下一单倒计时、订单剩余时间、炊具距熟/距焦时间。负数截断到 <code>0</code>；无限时模式按 <code>1000.0s</code>。
+        </p>
+        <div class="slider-row">
+          <label for="timeSlider" style="font-size:13px;font-weight:700;min-width:96px">t = <span id="timeVal">18.0</span> s</label>
+          <input id="timeSlider" type="range" min="0" max="1200" step="0.5" value="18" />
+        </div>
+        <div class="t-channel">
+          <div class="t-head"><span>通道 0：短尺度 <code>min(t, 10) / 10</code>（敏感区 0–10s，如快烧焦/快超时）</span><strong class="mono" id="t0Val">1.000</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="t0Bar"></div></div>
+        </div>
+        <div class="t-channel">
+          <div class="t-head"><span>通道 1：中尺度 <code>min(t, 100) / 100</code>（敏感区 0–100s，如订单剩余时间）</span><strong class="mono" id="t1Val">0.180</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="t1Bar"></div></div>
+        </div>
+        <div class="t-channel">
+          <div class="t-head"><span>通道 2：长尺度 <code>min(t, 1000) / 1000</code>（敏感区 0–1000s，如整局剩余时间）</span><strong class="mono" id="t2Val">0.018</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="t2Bar"></div></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="pill time-preset" data-t="2.5" type="button">快烧焦 2.5s</button>
+          <button class="pill time-preset" data-t="12" type="button">煮饭 12s</button>
+          <button class="pill time-preset" data-t="89" type="button">订单 89s</button>
+          <button class="pill time-preset" data-t="180" type="button">回合 180s</button>
+          <button class="pill time-preset" data-t="1000" type="button">无限时 1000s</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px">坐标系变换 <code>Frame(grids[0])</code></h3>
+        <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted)">
+          以 <code>grids[0]</code> 的 <code>(0,0,0)</code> 格心为原点，采用网格 0 的局部坐标轴（忽略高度 <code>y</code>），消除关卡世界偏移与旋转差异。
+        </p>
+        <table>
+          <thead>
+            <tr><th>方法</th><th>公式（θ = radians(rotationY)）</th><th>使用处</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>_rotate(dx, dz)</code></td>
+              <td class="mono">(dx·cosθ − dz·sinθ, dx·sinθ + dz·cosθ)</td>
+              <td>Unity 绕 Y 轴旋转的逆变换</td>
+            </tr>
+            <tr>
+              <td><code>pos([x, y, z])</code></td>
+              <td class="mono">_rotate(x − ox, z − oz) / (sx, sz)</td>
+              <td>厨师位置、工作台中心、物品位置</td>
+            </tr>
+            <tr>
+              <td><code>vec(dx, dz)</code></td>
+              <td class="mono">_rotate(dx, dz) / (sx, sz)</td>
+              <td>厨师速度、物品速度、jTarget/kTarget 相对位移</td>
+            </tr>
+            <tr>
+              <td><code>direction(dx, dz)</code></td>
+              <td class="mono">_rotate(dx, dz)（不除以格宽）</td>
+              <td>厨师朝向单位向量 <code>facing</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          <strong>重构关注点：</strong>当前所有实体都投影到 <code>grids[0]</code>。遇到多网格移动场景（如急流 2-1 的动态木筏 <code>grids[1+]</code>），木筏本身的速度/边界未单独编码，仅靠台面与厨师的瞬时位置反映。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5: Code Tables -->
+  <section id="codes">
+    <div class="sec-head">
+      <h2><span class="sec-num">5</span>离散编码表（<code>codes.py</code>）</h2>
+      <p class="sec-desc">嵌入表容量上限 <code>CODE_LIMIT = 64</code>，编码规则：<code>0 = 空/补位</code>（嵌入恒为 0），<code>1 = 未知</code>，新增只追加</p>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div class="tabs" id="codeTabs" style="margin-bottom:8px">
+          <button class="tab-btn active" data-codetab="obj" type="button">物体编码表 (0–22)</button>
+          <button class="tab-btn" data-codetab="station" type="button">工作台编码表 (0–18)</button>
+          <button class="tab-btn" data-codetab="ingredients" type="button">食材状态机映射 (7种)</button>
+        </div>
+        <input type="text" class="search-input" id="codeSearch" placeholder="搜索编号、名称或游戏节点名..." />
+      </div>
+      <div class="table-wrap" id="codeTableWrap"></div>
+    </div>
+  </section>
+
+  <!-- Section 6: Snapshot Coverage & Refactoring Coupling -->
+  <section id="refactor">
+    <div class="sec-head">
+      <h2><span class="sec-num">6</span>快照字段覆盖矩阵 &amp; 重构耦合点清单</h2>
+      <p class="sec-desc">核对 <code>StateSnapshot.cs</code> 实际导出的全部字段：哪些进了观测、哪些仅用于预处理、哪些完全未编码，以及下游强依赖位置</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:16px">快照字段覆盖状态（基于 fixtures 实测）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>快照区域</th><th>字段</th><th>当前状态</th><th>说明</th></tr>
+            </thead>
+            <tbody id="coverageBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:16px">重构时的下游耦合点清单</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>耦合项</th><th>重构影响</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>model.py</code></td>
+                <td>全部切片常量与嵌入列索引改由 <code>schema.py</code> 派生（<code>CHEF_SCHEMA.own_nums</code>、<code>ITEM_SCHEMA.code_slice("contents")</code> 等）</td>
+                <td><span class="badge st-yes">已解耦</span> 增删字段自动生效，无需手改网络切片</td>
+              </tr>
+              <tr>
+                <td><code>env.py</code></td>
+                <td><code>observation_space()</code> 直接遍历 <code>GLOBAL_SCHEMA</code> 与 <code>ENTITY_SCHEMAS</code> 构造空间</td>
+                <td><span class="badge st-yes">已解耦</span> 自动跟随 Schema 维度变化</td>
+              </tr>
+              <tr>
+                <td><code>shaping.py</code></td>
+                <td>改用公共预处理函数 <code>merge_stacks()</code>（移除 <code>_NullCtx</code> 与私有函数依赖）</td>
+                <td><span class="badge st-yes">已解耦</span> 与编码器共享盘子堆合并逻辑</td>
+              </tr>
+              <tr>
+                <td><code>recording.py</code></td>
+                <td><code>episode_arrays()</code> 直接调 <code>encode(snap)</code> + <code>to_dict()</code></td>
+                <td><span class="badge st-yes">低耦合</span> 磁盘录像存的是原始快照 JSON，全部 46 份现有录像天然兼容</td>
+              </tr>
+              <tr>
+                <td><code>World Model</code>（规划中）</td>
+                <td>可直接调用 <code>schema.num_mask(role, dist)</code>、<code>code_indices(table)</code>（<code>CODE_LIMIT=64</code> 在 <code>schema.py</code>），并利用 <code>loose_ids [64]</code> 做跨帧散放物品对齐</td>
+                <td><span class="badge st-yes">原生支持</span> 离散/二值/连续预测头、loss 屏蔽、rollout 覆写与散放对齐全部零硬编码</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>重构完成：</strong>已引入 <code>rl/src/oc2rl/schema.py</code> 作为单一数据源（含 <code>role</code>、<code>dist</code> 与 <code>CODE_LIMIT</code>），拆分 <code>j_target_rel/has_j_target</code>，新增厨师 <code>prev_J/K/L</code> 与散放对齐元信息 <code>loose_ids</code>，并彻底解耦 <code>env.py</code> / <code>model.py</code> / <code>shaping.py</code>。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer-note">
+    数据严格依据仓库代码 <code>rl/src/oc2rl/schema.py</code>、<code>encoder.py</code>、<code>codes.py</code>、<code>env.py</code>、<code>model.py</code>、<code>shaping.py</code> 生成，完全离线可运行。
+  </div>
+</main>
+
+<script>
+// ======================== 1. Pipeline Node Data ========================
+const PIPELINE_NODES = {
+  snapshot: {
+    tag: "输入 · StateSnapshot.cs",
+    title: "原始游戏世界快照 JSON",
+    items: [
+      ["来源", "游戏端 F12 快照、RLBridge 每步返回、或录像 steps.jsonl.gz 中的每行 state"],
+      ["主要顶层键", "flow, score, orders, chefs, grids, stations, washing, items（外加 level, frame 等元信息）"],
+      ["特点", "坐标是 Unity 世界坐标 (x,y,z)；物品既可能在厨师手上、工作台上，也可能在盘子堆成员里；水槽脏盘不在 items 中而在 washing 中"]
+    ]
+  },
+  frame: {
+    tag: "阶段 A · encoder.py (Frame)",
+    title: "Frame 坐标系变换",
+    items: [
+      ["输入", "snapshot['grids'][0] 的 cell0Pos、cellSize（默认 [1.2,1.0,1.2]）、rotationY"],
+      ["动作", "建立以网格 0 格心 (0,0,0) 为原点、绕 Y 轴逆旋转 rotationY、除以 (sx, sz) 的统一 2D 格子坐标系"],
+      ["注意", "y 轴高度被忽略；direction() 只旋转不缩放；仅使用 grids[0]，未对移动网格 grids[1+] 做局部归一化"]
+    ]
+  },
+  sort_entities: {
+    tag: "阶段 A · encoder.py (_sorted_stations)",
+    title: "厨师与工作台确定性排序 + 查表",
+    items: [
+      ["厨师排序", "按 player 编号升序，超 MAX_CHEFS=4 截断并 warning；该顺序决定 item 的「所在厨师」one-hot 及动作槽位"],
+      ["工作台排序", "按 (grid, cellMin.z, cellMin.x) 升序，超 MAX_STATIONS=48 截断并 warning"],
+      ["工作台编码", "按 kind + dispenses 查 codes.station_code()，查不到编为 1（UNKNOWN）并记 warning"]
+    ]
+  },
+  merge_stacks: {
+    tag: "阶段 A · encoder.py (公共函数)",
+    title: "merge_stacks() 盘子堆合并",
+    items: [
+      ["原因", "干净盘子堆中每张盘子都是独立吸附物体，放在堆上的食物记录在堆顶那张盘子里"],
+      ["处理", "收集所有 stackItems 成员并从物品列表剔除；干净盘子堆继承 stackItems[-1] 的 contents"],
+      ["解耦状态", "已提升为公共函数 merge_stacks(items, on_warn=None)，encoder.py 与 shaping.py 共同调用"]
+    ]
+  },
+  assign_items: {
+    tag: "阶段 A · encoder.py (_assign_items)",
+    title: "_assign_items() 物品唯一归属分流",
+    items: [
+      ["原则", "每件物品在整份观测中只出现一次，避免信息重复"],
+      ["优先级", "1) heldBy 在厨师里 → held[player]；2) onStation.entityId 在工作台里 → placed[sid]；3) 其余 → loose（超 64 截断）"],
+      ["跨帧对齐", "每个有效 loose 槽位同步把 item.entityId 记入 Observation.loose_ids（补位 -1），供 world model 跨帧匹配"]
+    ]
+  },
+  sink_item: {
+    tag: "阶段 A · encoder.py (_sink_item)",
+    title: "_sink_item() 水槽脏盘子合成",
+    items: [
+      ["原因", "脏盘子放进水槽后不再是独立物品实体，只保存在 snapshot['washing'] 里"],
+      ["合成方式", "plateCount > 0 时构造虚拟 ServerDirtyPlateStack 字典：stackSize=plateCount，washProgress=cleaningTimer/cleanPlateTime，pos=工作台中心"],
+      ["冲突保护", "若水槽 entityId 不在工作台列表则跳过；若台上已有普通物品则保留原物品并记 warning"]
+    ]
+  },
+  target_flags: {
+    tag: "阶段 A · encoder.py (_write_target_flags)",
+    title: "_write_target_flags() J / K 交互目标反标",
+    items: [
+      ["作用", "把厨师当前的 jTarget / kTarget 反向标记到目标实体所在行，方便注意力机制直接对齐「谁正对着谁」"],
+      ["映射链路", "先经 _stack_of() 把盘子堆成员 entityId 映射到堆本身；再直写对应工作台行或散放行的 j_target_flags / k_target_flags 切片"],
+      ["布局", "每行 8 维：[被厨师 0..3 当作 J 目标 (4维), 被厨师 0..3 当作 K 目标 (4维)]；目标在手上（如灭火器 K）不标"]
+    ]
+  },
+  row_global: {
+    tag: "阶段 B · GLOBAL_SCHEMA (7 维)",
+    title: "_write_global() 全局状态（7 nums）",
+    items: [
+      ["字段", "time_remaining (T,3) + multiplier (1) + time_until_order (T,3)"],
+      ["边界处理", "缺少 flow 时记 warning；timeRemaining 为 None（无限时）按 UNLIMITED_TIME=1000.0 处理"]
+    ]
+  },
+  row_order: {
+    tag: "阶段 B · ORDER_SCHEMA (≤5 × 16 维)",
+    title: "_write_order() 订单行（6 codes + 10 nums）",
+    items: [
+      ["顺序语义", "严格保留 orders.active 下单顺序（第 0 单永远是连击目标），并用 slot_onehot (role=static, dist=binary) 编码位置"],
+      ["内容编码", "needs 查 content_code 后升序排列、截断至 6 项、不足补 0；base_score = baseScore / 100"]
+    ]
+  },
+  row_chef: {
+    tag: "阶段 B · CHEF_SCHEMA (≤4 × 41 维)",
+    title: "_write_chef() 厨师行（8 codes + 33 nums）",
+    items: [
+      ["结构", "厨师自身 17 维数值（含 prev_buttons: prev_J/K/L 3 维）+ 手持物品 24 维（空手保持预分配 0）"],
+      ["字段拆分", "j_target_rel(2, continuous) + has_j_target(1, binary) 与 k_target 同理拆分，方便 world model 自动区分回归与 BCE loss"]
+    ]
+  },
+  row_station: {
+    tag: "阶段 B · STATION_SCHEMA (≤48 × 39 维)",
+    title: "_write_station() 工作台行（9 codes + 30 nums）",
+    items: [
+      ["结构", "自身 kind(1 code, static) + 6 数值 + J/K 目标标记 8 维 + 台上物品 24 维（空台保持预分配 0）"],
+      ["槽位稳定", "按 (grid, cellMin.z, cellMin.x) 排序，即便急流 2-1 木筏移动，工作台行下标在整局内 100% 稳定"]
+    ]
+  },
+  row_loose: {
+    tag: "阶段 B · LOOSE_SCHEMA (≤64 × 32 维)",
+    title: "散放物品行（8 codes + 24 nums）",
+    items: [
+      ["结构", "J/K 目标标记 8 维 + 物品 24 维"],
+      ["跨帧对齐", "实测 46 份录像 83.4% 的步存在散放物品；Observation.loose_ids [64] 记录 entityId，避免增删导致槽位漂移"]
+    ]
+  },
+  pack: {
+    tag: "阶段 C · schema.py + encoder.py",
+    title: "Observation 输出（Schema 驱动直写）",
+    items: [
+      ["零魔法下标", "由 schema.py 统一定义 Field(name, size, kind, role, table, dist) 与 CODE_LIMIT=64，直写预分配数组"],
+      ["总输出", "13 个模型输入张量（合计 4,171 维特征 + 4 组 mask）+ 元信息 loose_ids [64] 与 warnings 列表"],
+      ["World Model 就绪", "支持按 role（dynamic/static/derived/prev_action/time）与 dist（categorical/binary/continuous）自动生成 loss mask"]
+    ]
+  },
+  env: {
+    tag: "下游 · env.py / recording.py",
+    title: "OC2Env & 录像数据加载",
+    items: [
+      ["OC2Env", "observation_space() 遍历 GLOBAL_SCHEMA 与 ENTITY_SCHEMAS；to_dict() 自动过滤 warnings 与 loose_ids"],
+      ["recording.py", "episode_arrays() 输出 obs、loose_ids [T+1, 64]、actions、actions_onehot [T, n_chefs, 12]、rewards、terminated"]
+    ]
+  },
+  model: {
+    tag: "下游 · model.py",
+    title: "OC2Net 策略/价值网络",
+    items: [
+      ["Schema 驱动", "全部维度常量与切片索引直接从 schema.py 派生（零硬编码列号），自动适配 prev_J/K/L 维度变化"],
+      ["Token 组装", "obj_emb(64,16) + station_emb(64,16) + ItemEncoder → 122 个 d_model Token + 类型嵌入"],
+      ["决策头", "Transformer Encoder 交互后，第 k 位厨师 token + 全局 token 输出 9+2+2+2 动作 logits；全局 token 输出价值"]
+    ]
+  }
+};
+
+function renderNodeDetail(key) {
+  const d = PIPELINE_NODES[key];
+  if (!d) return;
+  document.querySelectorAll(".pipe-node").forEach(el => {
+    el.classList.toggle("active", el.dataset.node === key);
+  });
+  document.getElementById("nodeDetail").innerHTML = `
+    <span class="detail-tag">${d.tag}</span>
+    <h3>${d.title}</h3>
+    <ul class="detail-kv">
+      ${d.items.map(([k, v]) => `<li><strong>${k}：</strong>${v}</li>`).join("")}
+    </ul>
+  `;
+}
+
+document.querySelectorAll(".pipe-node").forEach(el => {
+  el.addEventListener("click", () => renderNodeDetail(el.dataset.node));
+});
+renderNodeDetail("frame");
+
+// ======================== 2. Vector Slot Inspector ========================
+const ITEM_SLOTS = [
+  { col: 0,  short: "pos.x",   cat: "spatial", kind: "num",  name: "物品位置 X",     src: "Frame.pos(item.pos)[0]（格）", owner: "item" },
+  { col: 1,  short: "pos.z",   cat: "spatial", kind: "num",  name: "物品位置 Z",     src: "Frame.pos(item.pos)[1]（格）", owner: "item" },
+  { col: 2,  short: "vel.x",   cat: "spatial", kind: "num",  name: "物品速度 Vx",    src: "Frame.vec(item.velocity)[0]（格/秒）", owner: "item" },
+  { col: 3,  short: "vel.z",   cat: "spatial", kind: "num",  name: "物品速度 Vz",    src: "Frame.vec(item.velocity)[1]（格/秒）", owner: "item" },
+  { col: 4,  short: "台编码",   cat: "station", kind: "code", name: "所在工作台编码",  src: "在工作台上=台类型编码，否则 0（station_emb）", owner: "item" },
+  { col: 5,  short: "厨0",     cat: "flag",    kind: "num",  name: "被厨师 0 持有",   src: "heldBy 对应排序后第 0 位厨师时为 1，否则 0", owner: "item" },
+  { col: 6,  short: "厨1",     cat: "flag",    kind: "num",  name: "被厨师 1 持有",   src: "heldBy 对应排序后第 1 位厨师时为 1，否则 0", owner: "item" },
+  { col: 7,  short: "厨2",     cat: "flag",    kind: "num",  name: "被厨师 2 持有",   src: "heldBy 对应排序后第 2 位厨师时为 1，否则 0", owner: "item" },
+  { col: 8,  short: "厨3",     cat: "flag",    kind: "num",  name: "被厨师 3 持有",   src: "heldBy 对应排序后第 3 位厨师时为 1，否则 0", owner: "item" },
+  { col: 9,  short: "容器",     cat: "obj",     kind: "code", name: "容器类型编码",    src: "盘子=17 / 锅=20 / 炸篮=21 / 非容器=0（obj_emb）", owner: "item" },
+  { col: 10, short: "叠数",     cat: "flag",    kind: "num",  name: "堆叠数量",       src: "盘子/脏盘堆的 stackSize（含水槽 plateCount），其余 0", owner: "item" },
+  { col: 11, short: "熟T0",    cat: "time",    kind: "num",  name: "距煮熟 T[0]",    src: "炊具 T(max(0, cookTime - progress))[0]（10s尺度）", owner: "item" },
+  { col: 12, short: "熟T1",    cat: "time",    kind: "num",  name: "距煮熟 T[1]",    src: "炊具 T(max(0, cookTime - progress))[1]（100s尺度）", owner: "item" },
+  { col: 13, short: "熟T2",    cat: "time",    kind: "num",  name: "距煮熟 T[2]",    src: "炊具 T(max(0, cookTime - progress))[2]（1000s尺度）", owner: "item" },
+  { col: 14, short: "焦T0",    cat: "time",    kind: "num",  name: "距烧焦 T[0]",    src: "炊具 T(max(0, 2*cookTime - progress))[0]（10s尺度）", owner: "item" },
+  { col: 15, short: "焦T1",    cat: "time",    kind: "num",  name: "距烧焦 T[1]",    src: "炊具 T(max(0, 2*cookTime - progress))[1]（100s尺度）", owner: "item" },
+  { col: 16, short: "焦T2",    cat: "time",    kind: "num",  name: "距烧焦 T[2]",    src: "炊具 T(max(0, 2*cookTime - progress))[2]（1000s尺度）", owner: "item" },
+  { col: 17, short: "物1",     cat: "obj",     kind: "code", name: "物体 1 编码",    src: "contents 升序第 1 项；非容器物品自身编码写在此位（obj_emb）", owner: "item" },
+  { col: 18, short: "进度",     cat: "flag",    kind: "num",  name: "切菜 / 洗碗进度", src: "待切食材为 chopProgress；水槽脏盘为 washProgress；其余 0", owner: "item" },
+  { col: 19, short: "物2",     cat: "obj",     kind: "code", name: "物体 2 编码",    src: "contents 升序第 2 项，无则 0（obj_emb，与物1..6求和）", owner: "item" },
+  { col: 20, short: "物3",     cat: "obj",     kind: "code", name: "物体 3 编码",    src: "contents 升序第 3 项，无则 0", owner: "item" },
+  { col: 21, short: "物4",     cat: "obj",     kind: "code", name: "物体 4 编码",    src: "contents 升序第 4 项，无则 0", owner: "item" },
+  { col: 22, short: "物5",     cat: "obj",     kind: "code", name: "物体 5 编码",    src: "contents 升序第 5 项，无则 0", owner: "item" },
+  { col: 23, short: "物6",     cat: "obj",     kind: "code", name: "物体 6 编码",    src: "contents 升序第 6 项，超 6 截断并 warning", owner: "item" }
+];
+
+function appendItem(ownSlots) {
+  const offset = ownSlots.length;
+  return ownSlots.concat(ITEM_SLOTS.map(s => ({ ...s, col: s.col + offset, owner: "item" })));
+}
+
+function targetSlots(offset) {
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    out.push({ col: offset + i, short: `J←厨${i}`, cat: "flag", kind: "num", name: `厨师 ${i} 的 J 目标`, src: "该行实体（或台上物品/盘子堆成员）为厨师 i 的 jTarget 时置 1", owner: "own" });
+  }
+  for (let i = 0; i < 4; i++) {
+    out.push({ col: offset + 4 + i, short: `K←厨${i}`, cat: "flag", kind: "num", name: `厨师 ${i} 的 K 目标`, src: "该行实体为厨师 i 的 kTarget 时置 1", owner: "own" });
+  }
+  return out;
+}
+
+const VECTOR_PARTS = {
+  item: {
+    label: "通用 Item (24维)",
+    shape: "嵌入在厨师 / 工作台 / 散放三处",
+    split: "8 codes (int64) + 16 nums (float32)",
+    orderNote: "由 model.py 的 ItemEncoder 共享编码为 d_model 维",
+    slots: ITEM_SLOTS
+  },
+  global: {
+    label: "全局 (7维)",
+    shape: "global_nums: [7]",
+    split: "0 codes + 7 nums（无 mask）",
+    orderNote: "单独成为第 0 个 Token，负责汇总全局上下文并输出 Value",
+    slots: [
+      { col: 0, short: "局T0", cat: "time", kind: "num", name: "回合剩余时间 T[0]", src: "flow.timeRemaining（None 按 1000s）→ 10s 尺度", owner: "own" },
+      { col: 1, short: "局T1", cat: "time", kind: "num", name: "回合剩余时间 T[1]", src: "flow.timeRemaining → 100s 尺度", owner: "own" },
+      { col: 2, short: "局T2", cat: "time", kind: "num", name: "回合剩余时间 T[2]", src: "flow.timeRemaining → 1000s 尺度", owner: "own" },
+      { col: 3, short: "倍率", cat: "flag", kind: "num", name: "连击倍率 multiplier", src: "float(score.multiplier)，默认 0", owner: "own" },
+      { col: 4, short: "下T0", cat: "time", kind: "num", name: "距下一单时间 T[0]", src: "max(0, orders.timerUntilOrder) → 10s 尺度", owner: "own" },
+      { col: 5, short: "下T1", cat: "time", kind: "num", name: "距下一单时间 T[1]", src: "max(0, orders.timerUntilOrder) → 100s 尺度", owner: "own" },
+      { col: 6, short: "下T2", cat: "time", kind: "num", name: "距下一单时间 T[2]", src: "max(0, orders.timerUntilOrder) → 1000s 尺度", owner: "own" }
+    ]
+  },
+  order: {
+    label: "订单 (5×16)",
+    shape: "order_codes: [5,6] / order_nums: [5,10] / order_mask: [5]",
+    split: "6 codes + 10 nums",
+    orderNote: "行顺序有语义：按下单先后排列（第 0 单即连击目标）",
+    slots: [
+      ...[0,1,2,3,4,5].map(i => ({ col: i, short: `需${i+1}`, cat: "obj", kind: "code", name: `订单需求 ${i+1}`, src: "order.contents 查 content_code 后升序排列，不足补 0（obj_emb 求和）", owner: "own" })),
+      { col: 6, short: "余T0", cat: "time", kind: "num", name: "剩余时间 T[0]", src: "T(order.remaining)[0]（10s 尺度）", owner: "own" },
+      { col: 7, short: "余T1", cat: "time", kind: "num", name: "剩余时间 T[1]", src: "T(order.remaining)[1]（100s 尺度）", owner: "own" },
+      { col: 8, short: "余T2", cat: "time", kind: "num", name: "剩余时间 T[2]", src: "T(order.remaining)[2]（1000s 尺度）", owner: "own" },
+      { col: 9, short: "余比", cat: "flag", kind: "num", name: "剩余时间比例", src: "float(order.remainingRatio) ∈ [0, 1]", owner: "own" },
+      { col: 10, short: "分值", cat: "flag", kind: "num", name: "基础分值", src: "float(order.baseScore) / 100.0", owner: "own" },
+      ...[0,1,2,3,4].map(i => ({ col: 11+i, short: `单#${i}`, cat: "flag", kind: "num", name: `第 ${i+1} 单 one-hot`, src: `该订单位于第 ${i} 位时置 1（第 0 单为连击目标）`, owner: "own" }))
+    ]
+  },
+  chef: {
+    label: "厨师 (4×41)",
+    shape: "chef_codes: [4,8] / chef_nums: [4,33] / chef_mask: [4]",
+    split: "8 codes (全来自手持 Item) + 33 nums (自身 17 含 prev_J/K/L + Item 16)",
+    orderNote: "行顺序有语义：按 player 升序，对应第 k 组动作输出与 chef_slot_emb",
+    slots: appendItem([
+      { col: 0, short: "pos.x", cat: "spatial", kind: "num", name: "厨师位置 X", src: "Frame.pos(chef.pos)[0]（格）", owner: "own" },
+      { col: 1, short: "pos.z", cat: "spatial", kind: "num", name: "厨师位置 Z", src: "Frame.pos(chef.pos)[1]（格）", owner: "own" },
+      { col: 2, short: "面.x",  cat: "spatial", kind: "num", name: "朝向向量 X", src: "Frame.direction(chef.facing)[0]（只旋转不缩放）", owner: "own" },
+      { col: 3, short: "面.z",  cat: "spatial", kind: "num", name: "朝向向量 Z", src: "Frame.direction(chef.facing)[1]", owner: "own" },
+      { col: 4, short: "vel.x", cat: "spatial", kind: "num", name: "厨师速度 Vx", src: "Frame.vec(chef.velocity)[0]（格/秒）", owner: "own" },
+      { col: 5, short: "vel.z", cat: "spatial", kind: "num", name: "厨师速度 Vz", src: "Frame.vec(chef.velocity)[1]（格/秒）", owner: "own" },
+      { col: 6, short: "操作中", cat: "flag",    kind: "num", name: "operating 标志", src: "正在切菜/洗盘等动作时为 1，否则 0", owner: "own" },
+      { col: 7, short: "瞄准扔", cat: "flag",    kind: "num", name: "aimingThrow 标志", src: "正在按住瞄准投掷时为 1，否则 0", owner: "own" },
+      { col: 8, short: "J.dx",  cat: "spatial", kind: "num", name: "J 目标相对 X", src: "jTarget 存在时 Frame.vec(rel)[0]；丢地上为空则 0", owner: "own" },
+      { col: 9, short: "J.dz",  cat: "spatial", kind: "num", name: "J 目标相对 Z", src: "jTarget 存在时 Frame.vec(rel)[1]", owner: "own" },
+      { col: 10, short: "有J",  cat: "flag",    kind: "num", name: "存在 J 目标", src: "chef.jTarget 非空为 1，否则 0", owner: "own" },
+      { col: 11, short: "K.dx", cat: "spatial", kind: "num", name: "K 目标相对 X", src: "kTarget 存在时 Frame.vec(rel)[0]", owner: "own" },
+      { col: 12, short: "K.dz", cat: "spatial", kind: "num", name: "K 目标相对 Z", src: "kTarget 存在时 Frame.vec(rel)[1]", owner: "own" },
+      { col: 13, short: "有K",  cat: "flag",    kind: "num", name: "存在 K 目标", src: "chef.kTarget 非空为 1，否则 0", owner: "own" },
+      { col: 14, short: "上步J", cat: "flag",   kind: "num", name: "上一步按键 prev_J", src: "chef.rlInput.j（role=prev_action，rollout 由 A_t 覆写）", owner: "own" },
+      { col: 15, short: "上步K", cat: "flag",   kind: "num", name: "上一步按键 prev_K", src: "chef.rlInput.k（role=prev_action，rollout 由 A_t 覆写）", owner: "own" },
+      { col: 16, short: "上步L", cat: "flag",   kind: "num", name: "上一步按键 prev_L", src: "chef.rlInput.l（role=prev_action，rollout 由 A_t 覆写）", owner: "own" }
+    ])
+  },
+  station: {
+    label: "工作台 (48×39)",
+    shape: "station_codes: [48,9] / station_nums: [48,30] / station_mask: [48]",
+    split: "9 codes (台类型 1 + 台上 Item 8) + 30 nums (自身 6 + JK目标 8 + Item 16)",
+    orderNote: "无序集合语义：编码时按 (grid, cellMin.z, cellMin.x) 排序，网络不加位置编码",
+    slots: appendItem([
+      { col: 0, short: "台类型", cat: "station", kind: "code", name: "工作台类型编码", src: "codes.station_code(kind, dispenses)（station_emb）", owner: "own" },
+      { col: 1, short: "pos.x", cat: "spatial", kind: "num",  name: "台中心 X", src: "Frame.pos(station.center)[0]（格）", owner: "own" },
+      { col: 2, short: "pos.z", cat: "spatial", kind: "num",  name: "台中心 Z", src: "Frame.pos(station.center)[1]（格）", owner: "own" },
+      { col: 3, short: "宽w",   cat: "spatial", kind: "num",  name: "占地宽 width", src: "float(station.width)，缺失默认 1 并 warning", owner: "own" },
+      { col: 4, short: "长l",   cat: "spatial", kind: "num",  name: "占地长 length", src: "float(station.length)，缺失默认 1", owner: "own" },
+      { col: 5, short: "着火",   cat: "flag",    kind: "num",  name: "onFire 标志", src: "工作台着火为 1，否则 0", owner: "own" },
+      { col: 6, short: "火势",   cat: "flag",    kind: "num",  name: "fireStrength", src: "float(station.fireStrength or 0.0)", owner: "own" },
+      ...targetSlots(7)
+    ])
+  },
+  loose: {
+    label: "散放物品 (64×32)",
+    shape: "loose_codes: [64,8] / loose_nums: [64,24] / loose_mask: [64]（附元信息 loose_ids: [64]）",
+    split: "8 codes (Item 8) + 24 nums (JK目标 8 + Item 16)",
+    orderNote: "无序集合语义：通过 Observation.loose_ids 跨帧按 entityId 对齐，不进模型输入",
+    slots: appendItem(targetSlots(0))
+  }
+};
+
+// Precompute split indices (codes[i] vs nums[j])
+Object.values(VECTOR_PARTS).forEach(part => {
+  let ci = 0, ni = 0;
+  part.slots.forEach(s => {
+    if (s.kind === "code") {
+      s.splitLabel = `codes[${ci}]`;
+      s.splitIdx = ci++;
+    } else {
+      s.splitLabel = `nums[${ni}]`;
+      s.splitIdx = ni++;
+    }
+  });
+});
+
+let currentPartKey = "chef";
+let selectedSlotCol = 0;
+let currentFilter = "all";
+
+const CAT_LABELS = {
+  obj: "物体编码 (obj_emb)",
+  station: "工作台编码 (station_emb)",
+  spatial: "空间 / 物理数值",
+  time: "截断时间编码 T(t)",
+  flag: "状态标志 / 数量 / One-hot"
+};
+
+function renderVectorTabs() {
+  const el = document.getElementById("vectorTabs");
+  el.innerHTML = Object.entries(VECTOR_PARTS).map(([k, p]) => `
+    <button class="tab-btn ${k === currentPartKey ? "active" : ""}" data-part="${k}" type="button">${p.label}</button>
+  `).join("");
+  el.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      currentPartKey = btn.dataset.part;
+      selectedSlotCol = 0;
+      renderVectorPart();
+    });
+  });
+}
+
+function renderSlotInspector(slot) {
+  const part = VECTOR_PARTS[currentPartKey];
+  document.getElementById("slotInspector").innerHTML = `
+    <div>
+      <div class="lbl">选中槽位</div>
+      <div class="val">完整行 <code>row[${slot.col}]</code> → <code>${slot.splitLabel}</code></div>
+    </div>
+    <div>
+      <div class="lbl">状态含义</div>
+      <div class="val">${slot.name}</div>
+    </div>
+    <div>
+      <div class="lbl">数据类型与类别</div>
+      <div class="val"><span class="badge cat-${slot.cat}">${slot.kind === "code" ? "int64 编码" : "float32 数值"} · ${CAT_LABELS[slot.cat]}</span></div>
+    </div>
+    <div>
+      <div class="lbl">来源与变换规则</div>
+      <div class="val" style="font-weight:500">${slot.src}</div>
+    </div>
+  `;
+}
+
+function renderVectorPart() {
+  renderVectorTabs();
+  const part = VECTOR_PARTS[currentPartKey];
+  document.getElementById("partSummary").innerHTML = `
+    <div><strong>数组形状：</strong><code>${part.shape}</code></div>
+    <div><strong>拆分结构：</strong>${part.split}</div>
+    <div><strong>顺序语义：</strong>${part.orderNote}</div>
+  `;
+
+  const strip = document.getElementById("slotStrip");
+  strip.innerHTML = part.slots.map(s => `
+    <div class="slot cat-${s.cat} ${s.col === selectedSlotCol ? "selected" : ""}" data-col="${s.col}" title="row[${s.col}] → ${s.splitLabel}: ${s.name}">
+      <div class="slot-idx">${s.col}</div>
+      <div class="slot-name">${s.short}</div>
+      <div class="slot-sub">${s.splitLabel}</div>
+    </div>
+  `).join("");
+
+  strip.querySelectorAll(".slot").forEach(el => {
+    const pick = () => {
+      selectedSlotCol = Number(el.dataset.col);
+      strip.querySelectorAll(".slot").forEach(x => x.classList.toggle("selected", Number(x.dataset.col) === selectedSlotCol));
+      renderSlotInspector(part.slots[selectedSlotCol]);
+    };
+    el.addEventListener("click", pick);
+    el.addEventListener("mouseenter", pick);
+  });
+
+  renderSlotInspector(part.slots[selectedSlotCol] || part.slots[0]);
+
+  const rows = part.slots.filter(s => {
+    if (currentFilter === "code") return s.kind === "code";
+    if (currentFilter === "num") return s.kind === "num";
+    if (currentFilter === "own") return s.owner === "own";
+    if (currentFilter === "item") return s.owner === "item";
+    return true;
+  });
+
+  document.getElementById("vectorTableBody").innerHTML = rows.map(s => `
+    <tr>
+      <td class="mono">row[${s.col}]</td>
+      <td class="mono">${s.splitLabel}</td>
+      <td><span class="badge cat-${s.cat}">${CAT_LABELS[s.cat]}</span></td>
+      <td><strong>${s.name}</strong></td>
+      <td>${s.src}</td>
+      <td>${s.owner === "item" ? '<span class="badge" style="background:var(--surface-2);border:1px solid var(--border)">共享 Item 24维</span>' : "自身字段"}</td>
+    </tr>
+  `).join("");
+}
+
+document.getElementById("tableFilter").querySelectorAll(".pill").forEach(btn => {
+  btn.addEventListener("click", () => {
+    currentFilter = btn.dataset.filter;
+    document.querySelectorAll("#tableFilter .pill").forEach(b => b.classList.toggle("active", b === btn));
+    renderVectorPart();
+  });
+});
+renderVectorPart();
+
+// ======================== 3. Item 7-Branch Tree ========================
+const ITEM_BRANCHES = [
+  {
+    id: "plate",
+    title: "① 干净盘子 / 盘子堆",
+    cond: "ServerPlate 或 ServerCleanPlateStack",
+    caption: "容器固定填 PLATE(17)，row[10] 填堆叠张数 stackSize，盘上已装食物（盘堆取堆顶）经 content_code 排序填入物体 1–6。",
+    lit: [0,1,2,3,4,5,6,7,8, 9,10, 17,19,20,21,22,23]
+  },
+  {
+    id: "cooker",
+    title: "② 炊具（锅 / 炸篮）",
+    cond: "item.cooking 非空",
+    caption: "容器填 POT(20) 或 FRYER_BASKET(21)；内容按 Completed/OverDoing/Ruined 换算为「倒出可得物」填入物体 1–6；11..16 填距熟与距焦时间 T(t)。",
+    lit: [0,1,2,3,4,5,6,7,8, 9, 11,12,13,14,15,16, 17,19,20,21,22,23]
+  },
+  {
+    id: "dirty",
+    title: "③ 脏盘子堆 / 水槽脏盘",
+    cond: "ServerDirtyPlateStack（含 _sink_item 合成）",
+    caption: "脏盘不是容器！容器列保持 0，DIRTY_PLATE(18) 写在物体 1（row[17]），row[10]=stackSize，水槽合成的脏盘额外在 row[18] 填洗盘进度 washProgress。",
+    lit: [0,1,2,3,4,5,6,7,8, 10, 17, 18]
+  },
+  {
+    id: "ext",
+    title: "④ 灭火器",
+    cond: "ServerFireExtinguishSpray",
+    caption: "仅在物体 1（row[17]）写入 EXTINGUISHER(19)，加上位置/速度/归属信息。",
+    lit: [0,1,2,3,4,5,6,7,8, 17]
+  },
+  {
+    id: "raw",
+    title: "⑤ 待切生食材",
+    cond: "item.nextPrefab 非空",
+    caption: "游戏里未切食材本身无食材节点，取 nextPrefab.ingredient 查 INGREDIENTS[node].raw 填物体 1（row[17]），并在 row[18] 填 chopProgress。",
+    lit: [0,1,2,3,4,5,6,7,8, 17, 18]
+  },
+  {
+    id: "ready",
+    title: "⑥ 现成/已切食材",
+    cond: "item.ingredient 非空",
+    caption: "查 INGREDIENTS[node].ready 填入物体 1（row[17]）；无需再切，row[18] 保持 0。",
+    lit: [0,1,2,3,4,5,6,7,8, 17]
+  },
+  {
+    id: "unknown",
+    title: "⑦ 未知兜底",
+    cond: "以上分支均未命中",
+    caption: "物体 1（row[17]）填入 UNKNOWN(1)，并向 Observation.warnings 追加一条告警日志。",
+    lit: [0,1,2,3,4,5,6,7,8, 17]
+  }
+];
+
+let activeBranch = "cooker";
+function renderBranches() {
+  const grid = document.getElementById("branchGrid");
+  grid.innerHTML = ITEM_BRANCHES.map(b => `
+    <div class="branch-card ${b.id === activeBranch ? "active" : ""}" data-bid="${b.id}">
+      <div class="branch-title">${b.title}</div>
+      <div class="branch-cond">${b.cond}</div>
+    </div>
+  `).join("");
+  grid.querySelectorAll(".branch-card").forEach(el => {
+    el.addEventListener("click", () => {
+      activeBranch = el.dataset.bid;
+      renderBranches();
+    });
+  });
+
+  const cur = ITEM_BRANCHES.find(b => b.id === activeBranch);
+  document.getElementById("branchCaption").textContent = cur.caption;
+  const litSet = new Set(cur.lit);
+  document.getElementById("branchItemStrip").innerHTML = ITEM_SLOTS.map(s => `
+    <div class="slot cat-${s.cat} ${litSet.has(s.col) ? "" : "dimmed"}" style="cursor:default">
+      <div class="slot-idx">${s.col}</div>
+      <div class="slot-name">${s.short}</div>
+      <div class="slot-sub">${litSet.has(s.col) ? "点亮" : "恒为0"}</div>
+    </div>
+  `).join("");
+}
+renderBranches();
+
+// ======================== 4. Time Encoding Interactive ========================
+const timeSlider = document.getElementById("timeSlider");
+function updateTime(t) {
+  t = Math.max(0, Number(t));
+  timeSlider.value = t;
+  document.getElementById("timeVal").textContent = t.toFixed(1);
+  const vals = [Math.min(t, 10) / 10, Math.min(t, 100) / 100, Math.min(t, 1000) / 1000];
+  vals.forEach((v, i) => {
+    document.getElementById(`t${i}Val`).textContent = v.toFixed(3);
+    document.getElementById(`t${i}Bar`).style.width = `${(v * 100).toFixed(1)}%`;
+  });
+}
+timeSlider.addEventListener("input", e => updateTime(e.target.value));
+document.querySelectorAll(".time-preset").forEach(btn => {
+  btn.addEventListener("click", () => updateTime(btn.dataset.t));
+});
+updateTime(18);
+
+// ======================== 5. Code Tables ========================
+const OBJ_CODES = [
+  [0, "EMPTY", "空 / 补位", "嵌入恒为 0（padding_idx=0）"],
+  [1, "UNKNOWN", "未知物体", "编码表外实体兜底，并记录 warning"],
+  [2, "SEAWEED", "海苔", "Seaweed（ready）"],
+  [3, "SUSHI_RICE", "寿司米（生）", "SushiRice（ready）"],
+  [4, "SUSHI_RICE_COOKED", "寿司米（煮熟）", "Pot[Cooked](SushiRice)"],
+  [5, "FISH", "鱼（生/整条）", "SushiFish（raw，待切）"],
+  [6, "FISH_CHOPPED", "鱼（切好）", "SushiFish（ready）"],
+  [7, "PRAWN", "虾（生/整只）", "SushiPrawn（raw，待切）"],
+  [8, "PRAWN_CHOPPED", "虾（切好）", "SushiPrawn（ready）"],
+  [9, "CUCUMBER", "黄瓜（生/整根）", "Cucumber（raw，待切）"],
+  [10, "CUCUMBER_CHOPPED", "黄瓜（切好）", "Cucumber（ready）"],
+  [11, "POTATO", "土豆（生）", "Potato（raw，待切）"],
+  [12, "POTATO_CHOPPED", "土豆（切好）", "Potato（ready）"],
+  [13, "POTATO_FRIED", "土豆（炸好/薯条）", "DeepFatFryer[Cooked](Potato)"],
+  [14, "CHICKEN", "鸡肉（生）", "NuggetChicken（raw，待切）"],
+  [15, "CHICKEN_CHOPPED", "鸡肉（切好）", "NuggetChicken（ready）"],
+  [16, "CHICKEN_FRIED", "鸡肉（炸好/鸡块）", "DeepFatFryer[Cooked](NuggetChicken)"],
+  [17, "PLATE", "干净盘子（容器）", "ServerPlate / ServerCleanPlateStack"],
+  [18, "DIRTY_PLATE", "脏盘子（非容器）", "ServerDirtyPlateStack / 水槽合成脏盘"],
+  [19, "EXTINGUISHER", "灭火器", "ServerFireExtinguishSpray"],
+  [20, "POT", "煮锅（容器）", "cookingType = Pot"],
+  [21, "FRYER_BASKET", "炸篮（容器）", "cookingType = DeepFatFryer"],
+  [22, "BURNT", "烧焦", "progress=Burnt 或炊具 state=Ruined"]
+];
+
+const STATION_CODES = [
+  [0, "EMPTY", "无工作台 / 补位", "嵌入恒为 0"],
+  [1, "UNKNOWN", "未知工作台", "查表失败兜底，并记录 warning"],
+  [2, "COUNTER", "普通工作台", "kind = Counter"],
+  [3, "CHOPPING_BOARD", "切菜板", "kind = ChoppingBoard"],
+  [4, "HOB", "灶台", "kind = Hob"],
+  [5, "FRYER", "油炸锅", "kind = Fryer"],
+  [6, "BIN", "垃圾桶", "kind = Bin"],
+  [7, "SERVING_WINDOW", "出菜口", "kind = ServingWindow"],
+  [8, "PLATE_RETURN", "还盘口", "kind = PlateReturn"],
+  [9, "SINK", "水槽", "kind = Sink（washing 脏盘挂在此台）"],
+  [10, "DRYING_RACK", "沥水架", "kind = DryingRack"],
+  [11, "CRATE: SushiRice", "原料箱：寿司米", "kind = Crate, dispenses = SushiRice"],
+  [12, "CRATE: SushiFish", "原料箱：鱼", "kind = Crate, dispenses = SushiFish"],
+  [13, "CRATE: Seaweed", "原料箱：海苔", "kind = Crate, dispenses = Seaweed"],
+  [14, "CRATE: SushiPrawn", "原料箱：虾", "kind = Crate, dispenses = SushiPrawn"],
+  [15, "CRATE: Potato", "原料箱：土豆", "kind = Crate, dispenses = Potato"],
+  [16, "CRATE: NuggetChicken", "原料箱：鸡肉", "kind = Crate, dispenses = NuggetChicken"],
+  [17, "CORNER_COUNTER", "转角工作台", "kind = CornerCounter"],
+  [18, "CRATE: Cucumber", "原料箱：黄瓜", "kind = Crate, dispenses = Cucumber"]
+];
+
+const INGREDIENT_CHAINS = [
+  ["Seaweed", "海苔", "—", "2 (海苔)", "—"],
+  ["SushiRice", "寿司米", "—", "3 (米-生)", "Pot → 4 (米-煮)"],
+  ["SushiFish", "鱼", "5 (鱼-生)", "6 (鱼-切)", "—"],
+  ["SushiPrawn", "虾", "7 (虾-生)", "8 (虾-切)", "—"],
+  ["Cucumber", "黄瓜", "9 (黄瓜-生)", "10 (黄瓜-切)", "—"],
+  ["Potato", "土豆", "11 (土豆-生)", "12 (土豆-切)", "DeepFatFryer → 13 (土豆-炸)"],
+  ["NuggetChicken", "鸡肉", "14 (鸡-生)", "15 (鸡-切)", "DeepFatFryer → 16 (鸡-炸)"]
+];
+
+let activeCodeTab = "obj";
+const codeSearch = document.getElementById("codeSearch");
+
+function renderCodeTable() {
+  const q = codeSearch.value.trim().toLowerCase();
+  const wrap = document.getElementById("codeTableWrap");
+  if (activeCodeTab === "ingredients") {
+    const rows = INGREDIENT_CHAINS.filter(r => r.join(" ").toLowerCase().includes(q));
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>游戏节点名 (IngredientOrderNode)</th><th>中文</th><th>raw（待切）</th><th>ready（可装盘/已切）</th><th>cooked（烹饪类型 → 熟编码）</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td class="mono">${r[0]}</td><td><strong>${r[1]}</strong></td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join("")}</tbody>
+      </table>
+    `;
+    return;
+  }
+  const src = activeCodeTab === "obj" ? OBJ_CODES : STATION_CODES;
+  const rows = src.filter(r => r.join(" ").toLowerCase().includes(q));
+  wrap.innerHTML = `
+    <table>
+      <thead><tr><th>编号</th><th>常量名</th><th>含义</th><th>映射来源 / 规则</th></tr></thead>
+      <tbody>${rows.map(r => `
+        <tr>
+          <td class="mono"><strong>${r[0]}</strong></td>
+          <td class="mono">${r[1]}</td>
+          <td>${r[2]}</td>
+          <td style="color:var(--text-muted)">${r[3]}</td>
+        </tr>
+      `).join("")}</tbody>
+    </table>
+  `;
+}
+
+document.querySelectorAll("#codeTabs .tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    activeCodeTab = btn.dataset.codetab;
+    document.querySelectorAll("#codeTabs .tab-btn").forEach(b => b.classList.toggle("active", b === btn));
+    renderCodeTable();
+  });
+});
+codeSearch.addEventListener("input", renderCodeTable);
+renderCodeTable();
+
+// ======================== 6. Snapshot Coverage Matrix ========================
+const COVERAGE_ROWS = [
+  ["flow", "timeRemaining", "yes", "全局行 T(t)（None → 1000s）"],
+  ["flow", "inRound, paused, timeLimit, timeElapsed", "no", "未编码（inRound 仅由环境判终止）"],
+  ["score", "multiplier", "yes", "全局行 col[3]"],
+  ["score", "total, base, tips, combo, comboMaintained, deliveries, expireDeductions", "no", "未编码（total 仅用于 env 算步奖励差分）"],
+  ["orders", "timerUntilOrder, active[].(contents, remaining, remainingRatio, baseScore)", "yes", "全局行 + 订单行"],
+  ["orders", "active[].(optional, lifetime, recipe, comboTarget), maxOrders", "no", "未编码（comboTarget 由第 0 单位置隐含）"],
+  ["grids", "grids[0].(cell0Pos, cellSize, rotationY)", "pre", "用于构建 Frame 坐标系，未直接进观测"],
+  ["grids", "grids[1+]（动态木筏等）, occupiedCells, halfSize", "no", "未编码（多网格场景无独立网格位置/速度）"],
+  ["chefs", "player, pos, facing, velocity, operating, aimingThrow, jTarget.rel, kTarget.rel, rlInput.(j,k,l)", "yes", "厨师行（含 prev_J/K/L）+ jTarget/kTarget 反标至目标行"],
+  ["chefs", "jAction, kAction, operatingOn, nearby", "no", "未编码（动作语义字符串与邻近实体列表）"],
+  ["stations", "kind, dispenses, center, width, length, onFire, fireStrength", "yes", "工作台行"],
+  ["stations", "grid, cellMin, entityId", "pre", "仅用于排序和物品归属匹配"],
+  ["stations", "boundsMin/Max, cellMax, registered, components", "no", "未编码"],
+  ["items", "pos, velocity, components, contents, cooking, stackSize, chopProgress, nextPrefab, ingredient", "yes", "24 维通用 Item 向量"],
+  ["items", "heldBy, onStation, stackItems, entityId, attached", "pre", "用于盘子堆合并、唯一归属分流和目标反标"],
+  ["items", "kinematic（空中投掷/物理）, capacity, reserved, composition", "no", "未编码"],
+  ["washing", "entityId, plateCount, cleaningTimer, cleanPlateTime", "yes", "合成虚拟脏盘注入对应水槽工作台行"],
+  ["level", "levelId, levelConfig, gameMode, playerCount, starScores", "no", "未编码（策略靠地图工作台布局隐式识别关卡）"]
+];
+
+const ST_MAP = {
+  yes: ["st-yes", "已编码"],
+  pre: ["st-pre", "仅预处理"],
+  no:  ["st-no",  "未编码"]
+};
+
+document.getElementById("coverageBody").innerHTML = COVERAGE_ROWS.map(([area, fields, st, desc]) => `
+  <tr>
+    <td><code>${area}</code></td>
+    <td class="mono" style="font-size:12px">${fields}</td>
+    <td><span class="badge ${ST_MAP[st][0]}">${ST_MAP[st][1]}</span></td>
+    <td>${desc}</td>
+  </tr>
+`).join("");
+
+// ======================== Theme Toggle ========================
+const themeBtn = document.getElementById("themeToggle");
+themeBtn.addEventListener("click", () => {
+  const html = document.documentElement;
+  const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  html.setAttribute("data-theme", next);
+  themeBtn.textContent = next === "dark" ? "切换浅色模式" : "切换深色模式";
+});
+</script>
+</body>
+</html>

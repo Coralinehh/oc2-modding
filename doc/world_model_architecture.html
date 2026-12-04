@@ -1,0 +1,1413 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OC2WorldModel 完整架构可视化（Encoder · OC2Backbone · OC2Dynamics · OC2Decoder）</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #f0f4f9;
+    --border: #dfe6f0;
+    --border-strong: #c2cfe0;
+    --text: #142033;
+    --text-muted: #55657d;
+    --accent: #2563eb;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 12px rgba(20, 32, 51, 0.06);
+
+    --c-enc: #0891b2;
+    --c-bb: #2563eb;
+    --c-dyn: #d97706;
+    --c-dec: #059669;
+    --c-rl: #7c3aed;
+
+    --c-global: #64748b;
+    --c-order: #d97706;
+    --c-chef: #dc2626;
+    --c-station: #0284c7;
+    --c-loose: #059669;
+    --c-readout: #7c3aed;
+
+    --badge-dyn-bg: #dbeafe; --badge-dyn-fg: #1d4ed8;
+    --badge-sta-bg: #e2e8f0; --badge-sta-fg: #334155;
+    --badge-der-bg: #ede9fe; --badge-der-fg: #6d28d9;
+    --badge-act-bg: #fee2e2; --badge-act-fg: #b91c1c;
+    --badge-tim-bg: #fef3c7; --badge-tim-fg: #b45309;
+    --badge-ok-bg: #d1fae5;  --badge-ok-fg: #047857;
+  }
+
+  [data-theme="dark"] {
+    --bg: #0c111b;
+    --surface: #141c29;
+    --surface-2: #1c2638;
+    --border: #28354b;
+    --border-strong: #3b4f6e;
+    --text: #e7eef8;
+    --text-muted: #93a5be;
+    --accent: #60a5fa;
+    --accent-soft: #1b2d4a;
+    --shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+
+    --c-enc: #22d3ee;
+    --c-bb: #60a5fa;
+    --c-dyn: #fbbf24;
+    --c-dec: #34d399;
+    --c-rl: #c084fc;
+
+    --c-global: #94a3b8;
+    --c-order: #fbbf24;
+    --c-chef: #f87171;
+    --c-station: #38bdf8;
+    --c-loose: #34d399;
+    --c-readout: #c084fc;
+
+    --badge-dyn-bg: #1e3a5f; --badge-dyn-fg: #93c5fd;
+    --badge-sta-bg: #273449; --badge-sta-fg: #cbd5e1;
+    --badge-der-bg: #35235c; --badge-der-fg: #d8b4fe;
+    --badge-act-bg: #4c1d24; --badge-act-fg: #fca5a5;
+    --badge-tim-bg: #453111; --badge-tim-fg: #fcd34d;
+    --badge-ok-bg: #12382c;  --badge-ok-fg: #6ee7b7;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  code, pre, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace;
+  }
+  code {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 0.87em;
+  }
+  pre {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.55;
+    margin: 10px 0 0;
+  }
+  pre code { background: none; border: 0; padding: 0; }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15.5px; }
+  .brand-badge {
+    background: var(--accent);
+    color: #fff;
+    font-size: 11.5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .nav-links { display: flex; gap: 4px; flex-wrap: wrap; }
+  .nav-links a {
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    transition: background .15s, color .15s;
+  }
+  .nav-links a:hover { background: var(--surface-2); color: var(--text); }
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background .15s, border-color .15s;
+  }
+  .btn:hover { background: var(--surface-2); border-color: var(--accent); }
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .btn-primary:hover { filter: brightness(1.06); background: var(--accent); }
+
+  /* Layout */
+  .container { max-width: 1360px; margin: 0 auto; padding: 26px 24px 64px; }
+  section { margin-top: 34px; scroll-margin-top: 74px; }
+  h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+  h2 {
+    margin: 0 0 14px;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    letter-spacing: -0.01em;
+  }
+  h3 { margin: 0 0 10px; font-size: 15.5px; }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .subtitle { color: var(--text-muted); margin: 0 0 18px; font-size: 14.5px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1100px) {
+    .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .grid-2, .grid-3, .grid-4, .grid-6 { grid-template-columns: 1fr; }
+  }
+
+  /* Stat cards */
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+    border-top: 3px solid var(--accent);
+  }
+  .stat-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+  .stat-value { font-size: 21px; font-weight: 800; margin: 4px 0 2px; letter-spacing: -0.02em; }
+  .stat-sub { font-size: 12px; color: var(--text-muted); }
+
+  /* Interactive SVG Architecture Diagram */
+  .svg-wrap {
+    overflow-x: auto;
+    padding: 6px 2px;
+  }
+  svg.arch-svg {
+    width: 100%;
+    min-width: 1060px;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+  .node-box {
+    cursor: pointer;
+    transition: transform .15s, filter .15s;
+  }
+  .node-box:hover rect.node-bg { filter: brightness(0.96); stroke-width: 2.5; }
+  .node-box.active rect.node-bg { stroke-width: 3; filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.35)); }
+  .inspector {
+    margin-top: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .pill-dyn { background: var(--badge-dyn-bg); color: var(--badge-dyn-fg); }
+  .pill-sta { background: var(--badge-sta-bg); color: var(--badge-sta-fg); }
+  .pill-der { background: var(--badge-der-bg); color: var(--badge-der-fg); }
+  .pill-act { background: var(--badge-act-bg); color: var(--badge-act-fg); }
+  .pill-tim { background: var(--badge-tim-bg); color: var(--badge-tim-fg); }
+  .pill-ok  { background: var(--badge-ok-bg);  color: var(--badge-ok-fg); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    padding: 7px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .tab-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-weight: 700;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  tr:hover td { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* Token strip */
+  .token-strip {
+    display: flex;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    height: 46px;
+    margin: 12px 0;
+  }
+  .tok-seg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: filter .15s;
+    overflow: hidden;
+    padding: 0 4px;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .tok-seg:hover { filter: brightness(1.1); }
+  .tok-seg small { font-size: 10px; opacity: 0.9; font-weight: 500; }
+
+  /* Bars */
+  .bar-track {
+    display: flex;
+    height: 24px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .bar-fill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: width .25s ease;
+  }
+
+  /* Formula box */
+  .formula-box {
+    background: var(--surface-2);
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .callout {
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: 10px;
+    padding: 12px 15px;
+    font-size: 13.5px;
+    margin-top: 12px;
+  }
+  .muted { color: var(--text-muted); font-size: 13px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; margin-top: 8px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  details {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    background: var(--surface-2);
+    margin-top: 10px;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13.5px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span>OC2WorldModel 架构图解</span>
+      <span class="brand-badge">Encoder · BB · Dyn · Dec</span>
+    </div>
+    <nav class="nav-links" aria-label="章节导航">
+      <a href="#overview">全景流水线</a>
+      <a href="#encoder">编码器 &amp; Schema</a>
+      <a href="#backbone">OC2Backbone</a>
+      <a href="#dynamics">OC2Dynamics</a>
+      <a href="#decoder">OC2Decoder</a>
+      <a href="#training">对齐与损失</a>
+      <a href="#scaling">参数量 (B)</a>
+      <a href="#probe">实帧探针</a>
+    </nav>
+    <button class="btn" id="themeToggle" type="button">切换深色主题</button>
+  </div>
+</header>
+
+<main class="container">
+  <!-- Hero -->
+  <div>
+    <h1>Overcooked! 2 离线单步 World Model 完整架构</h1>
+    <p class="subtitle">
+      从原始游戏快照编码（<code>encoder.py</code> / <code>schema.py</code>），到共享编码主干（<code>OC2Backbone</code>）、加性动作融合单步动态模型（<code>OC2Dynamics</code>）与 Schema 驱动多实体解码头（<code>OC2Decoder</code> + <code>EdgeHead</code>）的逐层张量流与参数量拆解（参数量单位统一为 <code>B</code> = 十亿参数）。
+    </p>
+    <div class="grid-6">
+      <div class="stat-card" style="border-top-color: var(--c-enc)">
+        <div class="stat-label">结构化观测总维</div>
+        <div class="stat-value mono">3,707</div>
+        <div class="stat-sub">13 个数组 + 2 个对齐 ID 元数据</div>
+      </div>
+      <div class="stat-card" style="border-top-color: var(--c-rl)">
+        <div class="stat-label">Token 序列长度</div>
+        <div class="stat-value mono">123 × d</div>
+        <div class="stat-sub">122 实体 + 1 读出 token</div>
+      </div>
+      <div class="stat-card" style="border-top-color: var(--c-bb)">
+        <div class="stat-label">OC2Backbone (4L)</div>
+        <div class="stat-value mono">0.00069B</div>
+        <div class="stat-sub">占比 45.1% · 可迁移给 OC2Net</div>
+      </div>
+      <div class="stat-card" style="border-top-color: var(--c-dyn)">
+        <div class="stat-label">OC2Dynamics (2L)</div>
+        <div class="stat-value mono">0.00028B</div>
+        <div class="stat-sub">占比 18.6% · 动作加性融合</div>
+      </div>
+      <div class="stat-card" style="border-top-color: var(--c-dec)">
+        <div class="stat-label">OC2Decoder + Edge</div>
+        <div class="stat-value mono">0.00056B</div>
+        <div class="stat-sub">占比 36.3% · 含 spawn 与 J/K 边</div>
+      </div>
+      <div class="stat-card" style="border-top-color: var(--text)">
+        <div class="stat-label">OC2WorldModel 总计</div>
+        <div class="stat-value mono">0.00153B</div>
+        <div class="stat-sub">默认 d=128, h=4, ff=256</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 1: End-to-End Interactive SVG Pipeline -->
+  <section id="overview">
+    <h2><span class="sec-num">1</span>端到端全景流水线（点击任意模块查看张量与公式）</h2>
+    <div class="card">
+      <div class="svg-wrap">
+        <svg class="arch-svg" viewBox="0 0 1200 470" role="img" aria-label="OC2WorldModel 端到端数据流架构图">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
+            </marker>
+          </defs>
+
+          <!-- Stage Backgrounds -->
+          <rect x="8" y="10" width="236" height="360" rx="14" fill="var(--surface-2)" stroke="var(--c-enc)" stroke-width="1.5" stroke-dasharray="5 4" />
+          <text x="22" y="34" fill="var(--c-enc)" font-size="13" font-weight="800">STAGE 1 · 观测编码器</text>
+
+          <rect x="262" y="10" width="320" height="360" rx="14" fill="var(--surface-2)" stroke="var(--c-bb)" stroke-width="1.5" stroke-dasharray="5 4" />
+          <text x="276" y="34" fill="var(--c-bb)" font-size="13" font-weight="800">STAGE 2 · 共享主干 OC2Backbone (0.00069B)</text>
+
+          <rect x="600" y="10" width="286" height="360" rx="14" fill="var(--surface-2)" stroke="var(--c-dyn)" stroke-width="1.5" stroke-dasharray="5 4" />
+          <text x="614" y="34" fill="var(--c-dyn)" font-size="13" font-weight="800">STAGE 3 · OC2Dynamics (0.00028B)</text>
+
+          <rect x="904" y="10" width="288" height="360" rx="14" fill="var(--surface-2)" stroke="var(--c-dec)" stroke-width="1.5" stroke-dasharray="5 4" />
+          <text x="918" y="34" fill="var(--c-dec)" font-size="13" font-weight="800">STAGE 4 · OC2Decoder (0.00056B)</text>
+
+          <!-- Arrows -->
+          <g stroke="var(--text-muted)" stroke-width="1.8" fill="none" style="color: var(--text-muted)">
+            <path d="M 126 116 L 126 146" marker-end="url(#arrow)" />
+            <path d="M 126 244 L 126 274" marker-end="url(#arrow)" />
+            <path d="M 228 195 L 278 118" marker-end="url(#arrow)" />
+            <path d="M 228 215 L 278 296" marker-end="url(#arrow)" />
+            <path d="M 422 152 L 422 184" marker-end="url(#arrow)" />
+            <path d="M 422 280 L 422 254" stroke="var(--c-bb)" marker-end="url(#arrow)" />
+            <!-- h_t -> dynamics -->
+            <path d="M 566 216 L 616 142" stroke="var(--c-bb)" stroke-width="2.2" marker-end="url(#arrow)" />
+            <!-- skip h_t -> h_next -->
+            <path d="M 566 226 C 630 348, 790 348, 845 316" stroke="var(--c-bb)" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+            <!-- bias reuse -->
+            <path d="M 566 312 L 616 254" stroke="var(--c-dyn)" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+            <!-- actions -> add fusion -->
+            <path d="M 742 98 L 742 122" stroke="var(--c-dyn)" marker-end="url(#arrow)" />
+            <path d="M 742 186 L 742 208" stroke="var(--c-dyn)" marker-end="url(#arrow)" />
+            <path d="M 742 280 L 742 302" stroke="var(--c-dyn)" marker-end="url(#arrow)" />
+            <!-- h_next -> decoder -->
+            <path d="M 868 330 L 920 112" stroke="var(--c-dec)" stroke-width="2.2" marker-end="url(#arrow)" />
+            <path d="M 868 330 L 920 202" stroke="var(--c-dec)" stroke-width="1.8" marker-end="url(#arrow)" />
+            <path d="M 868 330 L 920 296" stroke="var(--c-dec)" stroke-width="1.8" marker-end="url(#arrow)" />
+            <!-- Backbone -> RL OC2Net -->
+            <path d="M 422 362 L 422 394" stroke="var(--c-rl)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow)" />
+            <!-- Meta IDs -> Align -->
+            <path d="M 126 350 L 126 394" stroke="var(--c-enc)" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arrow)" />
+            <!-- Decoder -> Predict Next -->
+            <path d="M 1048 358 L 1048 394" stroke="var(--c-dec)" stroke-width="2" marker-end="url(#arrow)" />
+          </g>
+
+          <!-- Clickable Nodes -->
+          <g class="node-box active" data-node="raw_snap">
+            <rect class="node-bg" x="24" y="50" width="204" height="66" rx="10" fill="var(--surface)" stroke="var(--c-enc)" stroke-width="1.8" />
+            <text x="126" y="75" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">原始游戏快照 JSON</text>
+            <text x="126" y="96" text-anchor="middle" fill="var(--text-muted)" font-size="11">chefs · stations · items · orders</text>
+          </g>
+
+          <g class="node-box" data-node="encoder_obs">
+            <rect class="node-bg" x="24" y="148" width="204" height="96" rx="10" fill="var(--surface)" stroke="var(--c-enc)" stroke-width="1.8" />
+            <text x="126" y="172" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">encode() + schema.py</text>
+            <text x="126" y="192" text-anchor="middle" fill="var(--text-muted)" font-size="11">13 个定长张量 (3,707 维)</text>
+            <text x="126" y="210" text-anchor="middle" fill="var(--text-muted)" font-size="11">含 prev_buttons (rlInput)</text>
+            <text x="126" y="228" text-anchor="middle" fill="var(--c-enc)" font-size="11" font-weight="600">role + dist 单一真源</text>
+          </g>
+
+          <g class="node-box" data-node="meta_ids">
+            <rect class="node-bg" x="24" y="276" width="204" height="74" rx="10" fill="var(--surface)" stroke="var(--c-enc)" stroke-width="1.5" />
+            <text x="126" y="300" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">对齐元数据 (不入模型)</text>
+            <text x="126" y="319" text-anchor="middle" fill="var(--text-muted)" font-size="11">loose_ids [64] · int64</text>
+            <text x="126" y="336" text-anchor="middle" fill="var(--text-muted)" font-size="11">chef_held_ids [4] · int64</text>
+          </g>
+
+          <!-- Stage 2 Nodes -->
+          <g class="node-box" data-node="bb_embed">
+            <rect class="node-bg" x="280" y="50" width="284" height="102" rx="10" fill="var(--surface)" stroke="var(--c-bb)" stroke-width="1.8" />
+            <text x="422" y="73" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">词表嵌入 + ItemEncoder + 5 实体投影</text>
+            <text x="422" y="93" text-anchor="middle" fill="var(--text-muted)" font-size="11">obj_emb(64×32) · station_emb(64×16) · Item(92→d)</text>
+            <text x="422" y="111" text-anchor="middle" fill="var(--text-muted)" font-size="11">拼装 122 实体 + 1 readout → x₀ [B, 123, d]</text>
+            <text x="422" y="132" text-anchor="middle" fill="var(--c-bb)" font-size="11" font-weight="700">0.00016B · 剥离 J/K 标记保置换等变</text>
+          </g>
+
+          <g class="node-box" data-node="bb_tf">
+            <rect class="node-bg" x="280" y="186" width="284" height="68" rx="10" fill="var(--surface)" stroke="var(--c-bb)" stroke-width="1.8" />
+            <text x="422" y="210" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">BiasedTransformer × 4 (Pre-LN)</text>
+            <text x="422" y="230" text-anchor="middle" fill="var(--text-muted)" font-size="11">SDPA + 3 类偏置 → h_t [B, 123, d] (0.00053B)</text>
+          </g>
+
+          <g class="node-box" data-node="bb_bias">
+            <rect class="node-bg" x="280" y="280" width="284" height="72" rx="10" fill="var(--surface)" stroke="var(--c-bb)" stroke-width="1.5" />
+            <text x="422" y="303" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">注意力几何与关系偏置 (输出给 Dyn 复用)</text>
+            <text x="422" y="322" text-anchor="middle" fill="var(--text-muted)" font-size="11">pad [B,123] · rel [B,2,123,123] (对称 J/K)</text>
+            <text x="422" y="339" text-anchor="middle" fill="var(--text-muted)" font-size="11">delta=(p_j-p_i)/10 [B,123,123,2] · both</text>
+          </g>
+
+          <!-- Stage 3 Nodes -->
+          <g class="node-box" data-node="dyn_act">
+            <rect class="node-bg" x="618" y="48" width="250" height="50" rx="10" fill="var(--surface)" stroke="var(--c-dyn)" stroke-width="1.8" />
+            <text x="743" y="70" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">动作输入 A_t [B, n_chefs, 12]</text>
+            <text x="743" y="87" text-anchor="middle" fill="var(--text-muted)" font-size="11">9 方向 one-hot + J/K/L 3 按键</text>
+          </g>
+
+          <g class="node-box" data-node="dyn_fuse">
+            <rect class="node-bg" x="618" y="124" width="250" height="62" rx="10" fill="var(--surface)" stroke="var(--c-dyn)" stroke-width="1.8" />
+            <text x="743" y="148" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">加性动作融合 (厨师共享)</text>
+            <text x="743" y="167" text-anchor="middle" fill="var(--text-muted)" font-size="11">h[:,6:10] += action_proj(A) * chef_mask</text>
+          </g>
+
+          <g class="node-box" data-node="dyn_tf">
+            <rect class="node-bg" x="618" y="210" width="250" height="70" rx="10" fill="var(--surface)" stroke="var(--c-dyn)" stroke-width="1.8" />
+            <text x="743" y="233" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">BiasedTransformer × 2</text>
+            <text x="743" y="252" text-anchor="middle" fill="var(--text-muted)" font-size="11">直接复喂 (pad, rel, delta, both)</text>
+            <text x="743" y="268" text-anchor="middle" fill="var(--c-dyn)" font-size="11" font-weight="700">输出 Δh [B, 123, d] (0.00027B)</text>
+          </g>
+
+          <g class="node-box" data-node="dyn_res">
+            <rect class="node-bg" x="618" y="304" width="250" height="50" rx="10" fill="var(--surface)" stroke="var(--c-dyn)" stroke-width="2" />
+            <text x="743" y="326" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="800">跨步大残差：h_next = h_t + Δh</text>
+            <text x="743" y="344" text-anchor="middle" fill="var(--text-muted)" font-size="11">[B, 123, d] 恒等默认偏置</text>
+          </g>
+
+          <!-- Stage 4 Nodes -->
+          <g class="node-box" data-node="dec_entity">
+            <rect class="node-bg" x="922" y="54" width="252" height="92" rx="10" fill="var(--surface)" stroke="var(--c-dec)" stroke-width="1.8" />
+            <text x="1048" y="77" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">多实体 Schema 解码头</text>
+            <text x="1048" y="96" text-anchor="middle" fill="var(--text-muted)" font-size="11">Global · Order · Chef · Station · Loose</text>
+            <text x="1048" y="114" text-anchor="middle" fill="var(--text-muted)" font-size="11">连续残差 (x_t + Δx) · 二值 BCE · 64类 CE</text>
+            <text x="1048" y="133" text-anchor="middle" fill="var(--c-dec)" font-size="11" font-weight="700">0.00041B · 零硬编码列号</text>
+          </g>
+
+          <g class="node-box" data-node="dec_spawn">
+            <rect class="node-bg" x="922" y="164" width="252" height="74" rx="10" fill="var(--surface)" stroke="var(--c-dec)" stroke-width="1.8" />
+            <text x="1048" y="187" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">厨师共享 Spawn 头 (0.00010B)</text>
+            <text x="1048" y="206" text-anchor="middle" fill="var(--text-muted)" font-size="11">h_next_chefs → 释放标志 + 物品数值/编码</text>
+            <text x="1048" y="224" text-anchor="middle" fill="var(--text-muted)" font-size="11">覆盖 99.66% 新散放物品 (held → loose)</text>
+          </g>
+
+          <g class="node-box" data-node="dec_edge_rew">
+            <rect class="node-bg" x="922" y="256" width="252" height="100" rx="10" fill="var(--surface)" stroke="var(--c-dec)" stroke-width="1.8" />
+            <text x="1048" y="279" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">EdgeHead + Reward / Done</text>
+            <text x="1048" y="298" text-anchor="middle" fill="var(--text-muted)" font-size="11">双线性边预测：(h_chefs, h_st/lo) → J/K 边</text>
+            <text x="1048" y="316" text-anchor="middle" fill="var(--text-muted)" font-size="11">h_next_readout → reward [B] · done [B]</text>
+            <text x="1048" y="338" text-anchor="middle" fill="var(--c-dec)" font-size="11" font-weight="700">0.00004B · 全程置换等变</text>
+          </g>
+
+          <!-- Bottom Output Branches -->
+          <g class="node-box" data-node="align_store">
+            <rect class="node-bg" x="24" y="396" width="204" height="62" rx="10" fill="var(--surface)" stroke="var(--c-enc)" stroke-width="1.6" />
+            <text x="126" y="420" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">O(1) 跨帧对齐 (wm_data.py)</text>
+            <text x="126" y="439" text-anchor="middle" fill="var(--text-muted)" font-size="11">loose_stay + spawn_mask 监督目标</text>
+          </g>
+
+          <g class="node-box" data-node="rl_branch">
+            <rect class="node-bg" x="280" y="396" width="284" height="62" rx="10" fill="var(--surface)" stroke="var(--c-rl)" stroke-width="1.8" />
+            <text x="422" y="420" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">共享主干迁移 → RL 策略网络 OC2Net</text>
+            <text x="422" y="439" text-anchor="middle" fill="var(--text-muted)" font-size="11">backbone_state_dict → Policy(h_chefs) + Value(h_readout)</text>
+          </g>
+
+          <g class="node-box" data-node="predict_next">
+            <rect class="node-bg" x="922" y="396" width="252" height="62" rx="10" fill="var(--surface)" stroke="var(--c-dec)" stroke-width="1.8" />
+            <text x="1048" y="420" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">predict_next() → 同构 Ô_{t+1}</text>
+            <text x="1048" y="439" text-anchor="middle" fill="var(--text-muted)" font-size="11">静态透传 · prev_buttons 覆写 · 写入空闲槽</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Interactive Inspector Panel -->
+      <div class="inspector" id="nodeInspector" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- Section 2: Encoder & Schema -->
+  <section id="encoder">
+    <h2><span class="sec-num">2</span>观测编码器与 Schema 单一真源（<code>encoder.py</code> · <code>schema.py</code>）</h2>
+    <p class="subtitle">
+      每帧快照编码为固定形状的 13 个数值/离散数组（共 <code>3,707</code> 维，<code>CODE_LIMIT = 64</code>）。每个字段在 <code>schema.py</code> 中同时声明 <code>role</code>（动态语义角色）与 <code>dist</code>（分布类型），编码器、环境空间与 World Model 解码头共用同一份定义，彻底消除列号硬编码。
+    </p>
+    <div class="card">
+      <div class="tabs" id="schemaTabs" role="tablist"></div>
+      <div id="schemaSummary" class="muted" style="margin-bottom: 10px;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>字段名</th>
+              <th>存储通道</th>
+              <th class="num">维度</th>
+              <th>语义角色 (role)</th>
+              <th>分布类型 (dist)</th>
+              <th>World Model 处理方式</th>
+            </tr>
+          </thead>
+          <tbody id="schemaTableBody"></tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>对齐元数据（不包含在 3,707 维模型输入中）：</strong>
+        <code>Observation.loose_ids [64]</code> 与 <code>Observation.chef_held_ids [4]</code>（<code>int64</code>，空槽为 <code>NO_ENTITY_ID = -1</code>）仅在离线数据集构建阶段用于 $O(1)$ 精确跨帧对齐，不进入 <code>OC2Env</code> 观测字典，也不输入神经网络。
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: OC2Backbone -->
+  <section id="backbone">
+    <h2><span class="sec-num">3</span>共享编码主干 <code>OC2Backbone</code>（默认 <code>0.00069B</code>）</h2>
+    <div class="card">
+      <h3>3.1 123 Token 序列布局（点击任意分段查看该组构成）</h3>
+      <div class="token-strip" id="tokenStrip">
+        <div class="tok-seg" data-grp="0" style="flex: 3; background: var(--c-global)">G<small>0</small></div>
+        <div class="tok-seg" data-grp="1" style="flex: 6; background: var(--c-order)">Order<small>1..5 (5)</small></div>
+        <div class="tok-seg" data-grp="2" style="flex: 6; background: var(--c-chef)">Chef<small>6..9 (4)</small></div>
+        <div class="tok-seg" data-grp="3" style="flex: 36; background: var(--c-station)">Station<small>10..57 (48)</small></div>
+        <div class="tok-seg" data-grp="4" style="flex: 44; background: var(--c-loose)">Loose<small>58..121 (64)</small></div>
+        <div class="tok-seg" data-grp="5" style="flex: 5; background: var(--c-readout)">R<small>122</small></div>
+      </div>
+      <div id="tokenDetail" class="formula-box"></div>
+
+      <div class="grid-2" style="margin-top: 16px;">
+        <div>
+          <h3>3.2 词表嵌入、ItemEncoder 与实体投影</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>子模块</th><th>输入 → 输出</th><th class="num">参数量 (B)</th></tr>
+              </thead>
+              <tbody id="bbPartsBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h3>3.3 <code>BiasedTransformer</code> 三种注意力偏置</h3>
+          <div class="formula-box mono" style="font-size: 12.2px;">
+            attn_bias[l, b, h, i, j] =<br/>
+            &nbsp;&nbsp;Σ_{r∈{J,K}} rel[b, r, i, j] · rel_bias[l, r, h]<br/>
+            &nbsp;+ spatial_mlp[l]((p_j - p_i) / 10)[h] · both[b, i, j]<br/>
+            &nbsp;+ (-∞  if pad[b, j] else 0)
+          </div>
+          <ul style="margin: 10px 0 0; padding-left: 18px; font-size: 13.5px;">
+            <li><strong>补位掩码 <code>pad [B,123]</code></strong>：屏蔽无效 Order / Chef / Station / Loose 作为 Key；<code>Global</code> 与 <code>Readout</code> 恒为有效。</li>
+            <li><strong>对称 J/K 关系偏置 <code>rel [B,2,123,123]</code></strong>：从 Station/Loose 的 <code>j_target_flags</code>、<code>k_target_flags</code> 抽出后构建对称边 <code>(chef ↔ target)</code>，同时<strong>从 Station/Loose 特征向量中剔除这 8 维标记</strong>，消除厨师槽位索引耦合，保证严格厨师置换等变性。</li>
+            <li><strong>空间相对位置偏置 <code>delta [B,123,123,2]</code></strong>：由有效厨师/工作台/散放物品的 <code>(x, z)</code> 计算 <code>(p_j - p_i)/10</code>，经每层独立 <code>MLP(2→32→n_heads)</code> 映射；仅对双方均有空间坐标的实体对（<code>both</code>）生效，具备平移不变性。</li>
+            <li><strong>实现细节</strong>：采用显式 <code>BiasedTransformerLayer</code> 直接调用 <code>F.scaled_dot_product_attention(..., attn_mask=bias)</code>（Pre-LN 残差结构），默认堆叠 <code>4</code> 层 + 末尾 <code>LayerNorm</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 4: OC2Dynamics -->
+  <section id="dynamics">
+    <h2><span class="sec-num">4</span>潜空间单步动态模型 <code>OC2Dynamics</code>（默认 <code>0.00028B</code>）</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>4.1 加性动作融合与跨步大残差</h3>
+        <div class="formula-box mono" style="font-size: 12.2px;">
+          1. a_pad   = _pad_actions(actions_onehot, chef_mask)      # [B, 4, 12]<br/>
+          2. a_emb   = action_proj(a_pad) * chef_mask.unsqueeze(-1) # [B, 4, d]<br/>
+          3. h_in    = h_t.clone()<br/>
+          &nbsp;&nbsp;&nbsp;h_in[:, 6:10] = h_t[:, 6:10] + a_emb                    # 加性注入厨师 token<br/>
+          4. Δh      = BiasedTransformer_2L(h_in, pad, rel, delta, both)<br/>
+          5. h_next  = h_t + Δh                                      # 跨步大残差 [B, 123, d]
+        </div>
+        <div class="table-wrap" style="margin-top: 12px;">
+          <table>
+            <thead><tr><th>子模块</th><th>结构</th><th class="num">参数量 (B)</th></tr></thead>
+            <tbody>
+              <tr><td><code>action_proj</code></td><td class="mono">Linear(12→128) → ReLU → Linear(128→128)</td><td class="num mono">0.00002B</td></tr>
+              <tr><td><code>transformer</code></td><td class="mono">BiasedTransformer(n_layers=2, n_heads=4, d_ff=256)</td><td class="num mono">0.00027B</td></tr>
+              <tr><td><strong>小计</strong></td><td></td><td class="num mono"><strong>0.00028B</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>4.2 关键设计原则</h3>
+        <ul style="margin: 0; padding-left: 18px; font-size: 13.5px;">
+          <li style="margin-bottom: 8px;"><strong>为何采用加性融合（Additive Fusion）</strong>：动作嵌入 <code>a_emb</code> 维度与 <code>h_t</code> 对齐，按厨师共享投影后直接叠加到有效厨师 token <code>h[:, 6:10]</code>，既不引入额外维度拼接投影，又天然满足<strong>厨师置换等变性</strong>（交换厨师 0/1 的观测与动作，<code>h_next</code> 同步置换）。</li>
+          <li style="margin-bottom: 8px;"><strong>直接复用 <code>(pad, rel, delta, both)</code></strong>：动作发生时，厨师面对的 J/K 目标和各实体相对位置正是决定“拿起 / 放下 / 切菜 / 扔出 / 交互哪个台面”的核心线索，复用 <code>BackboneOutput</code> 的几何与关系偏置无需重复计算，且让动态层直接沿 J/K 边把动作影响传给目标工作台或散放物品。</li>
+          <li style="margin-bottom: 8px;"><strong>跨步大残差 <code>h_next = h_t + Δh</code></strong>：每步 6 帧（0.1 秒），场上 95% 以上实体状态不变，残差结构让网络默认输出恒等映射，只聚焦学习变化量 <code>Δh</code>。</li>
+          <li><strong>不设空槽位占位符</strong>：实测全部 46 局（59,169 步）录像中，99.66%（1,156 / 1,160）的新出现散放物品都由厨师手中释放（<code>held → loose</code>），因此无需额外空槽位或集合匹配，直接由 <code>OC2Decoder</code> 的厨师共享 <code>spawn</code> 头预测。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5: OC2Decoder -->
+  <section id="decoder">
+    <h2><span class="sec-num">5</span>多实体解码头 <code>OC2Decoder</code> &amp; <code>EdgeHead</code>（默认 <code>0.00056B</code>）</h2>
+    <div class="card">
+      <h3>5.1 Schema 驱动解耦预测头一览</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>实体 / 任务</th>
+              <th>输入切片 (<code>h_next</code>)</th>
+              <th>输出预测张量</th>
+              <th>预测机制</th>
+              <th class="num">参数量 (B)</th>
+            </tr>
+          </thead>
+          <tbody id="decPartsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="grid-2" style="margin-top: 16px;">
+        <div class="formula-box">
+          <strong>双线性 J/K 目标边预测头（<code>EdgeHead</code>）</strong>
+          <pre><code>j_logits = einsum("bke,bte->btk", q_j(h_chefs), k_j(h_targets)) / √32 + bias_j
+k_logits = einsum("bke,bte->btk", q_k(h_chefs), k_k(h_targets)) / √32 + bias_k
+# h_chefs: [B, 4, d], h_targets: [B, 48+64, d], bias 初值 = -3.0（适配目标稀疏）</code></pre>
+          <p class="muted" style="margin: 8px 0 0;">相比把 4 位厨师的 J/K 标记直接用固定 4 维线性头回归，双线性点积同时保证了<strong>厨师置换等变</strong>与<strong>工作台/散放物品置换等变</strong>。</p>
+        </div>
+
+        <div class="formula-box" style="border-left-color: var(--c-dec);">
+          <strong>单步推理 <code>predict_next()</code> 确定性规则（重建同构 Ô<sub>t+1</sub>）</strong>
+          <ul style="margin: 6px 0 0; padding-left: 18px; font-size: 13px;">
+            <li><strong>静态字段直接透传</strong>：<code>station.kind</code>、<code>station.size</code>、<code>chef_mask</code>、<code>station_mask</code> 原样继承，<code>order.slot_onehot</code> 固定为单位阵。</li>
+            <li><strong>动作确定性覆写</strong>：<code>chef.prev_buttons</code> 直接由 <code>actions_onehot[..., 9:12]</code> 写入，无需网络猜测。</li>
+            <li><strong>派生一致性填回</strong>：<code>station.item.station</code> 根据预测台上物品是否非空确定性填为 <code>station.kind</code> 或 <code>0</code>。</li>
+            <li><strong>物理范围与清零</strong>：时间编码 / 进度 / 火势 clamp 到 <code>[0, 1]</code>，连击倍率 clamp 到 <code>[0, 4]</code>；无效行整行清零；触发 <code>spawn</code> 的厨师将新散放物品写入空闲 loose 槽位。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 6: Alignment & Loss -->
+  <section id="training">
+    <h2><span class="sec-num">6</span>跨帧对齐与损失函数设计（<code>wm_data.py</code> · <code>LossConfig</code>）</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>6.1 O(1) 跨帧实体对齐与防泄露划分</h3>
+        <div class="formula-box" style="border-left-color: var(--c-enc);">
+          <strong>散放物品留存（<code>loose_stay</code>）</strong><br/>
+          用 <code>loose_ids[t]</code> 查询 <code>loose_ids[t+1]</code> 哈希表：若实体 ID 仍存在，无论在 <code>t+1</code> 帧换到哪个槽位，都<strong>原地对齐</strong>回第 <code>t</code> 帧槽位作为回归/分类目标；若已被拾起或销毁，则 <code>loose_stay = 0</code>。
+        </div>
+        <div class="formula-box" style="border-left-color: var(--c-dyn);">
+          <strong>厨师释放新散放物品（<code>spawn_mask</code>）</strong><br/>
+          用 <code>chef_held_ids[t][k]</code> 查询 <code>loose_ids[t+1]</code>：若厨师 <code>k</code> 上一帧手持的物品在本帧变成散放物品，则标记 <code>spawn_mask[k] = 1</code> 并把该散放物品的数值/编码对齐给厨师 <code>k</code> 的 <code>spawn</code> 头。
+        </div>
+        <ul style="margin: 10px 0 0; padding-left: 18px; font-size: 13.2px;">
+          <li><strong>工作台槽位天然稳定</strong>：编码器按 <code>(grid, cellMin.z, cellMin.x)</code> 排序，实测 46 局（含移动木筏关卡）100% 跨帧一一对应。</li>
+          <li><strong>按关卡分层、按整局切分（<code>split_episodes</code>）</strong>：杜绝同一局相邻帧跨训练/验证集泄露。</li>
+          <li><strong>帧缓冲零冗余存储（<code>WMTransitionStore</code>）</strong>：拼接 <code>[T+1]</code> 帧数组，用 <code>step_to_frame</code> 同时索引 <code>O_t</code> 与 <code>O_{t+1}</code>，支持高速向量化批采样。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>6.2 <code>LossConfig</code> 稀疏加权与模块权重</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>参数名</th><th class="num">默认值</th><th>作用说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>beta</code></td><td class="num mono">0.1</td><td>连续字段 SmoothL1Loss 过渡阈值</td></tr>
+              <tr><td><code>change_weight</code></td><td class="num mono">5.0</td><td>厨师/工作台物品或数值发生变化的行的倍数权重</td></tr>
+              <tr><td><code>reward_nonzero_weight</code></td><td class="num mono">10.0</td><td>交单/过期等非零奖励步的倍数权重</td></tr>
+              <tr><td><code>edge_pos_weight</code></td><td class="num mono">10.0</td><td>J/K 双线性边预测稀疏正例 BCE 权重</td></tr>
+              <tr><td><code>spawn_pos_weight</code></td><td class="num mono">10.0</td><td>厨师释放散放物品（~1.95% 步）正例 BCE 权重</td></tr>
+              <tr><td><code>done_pos_weight</code></td><td class="num mono">20.0</td><td>回合终止（每局仅末步）正例 BCE 权重</td></tr>
+              <tr><td><code>w_chef / w_station</code></td><td class="num mono">2.0 / 1.5</td><td>核心交互实体权重较高</td></tr>
+              <tr><td><code>w_global/order/loose/spawn/edges/reward</code></td><td class="num mono">1.0</td><td>其余模块基准权重</td></tr>
+              <tr><td><code>w_done</code></td><td class="num mono">0.5</td><td>终止头权重</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 7: Scaling & Parameter Calculator (in B) -->
+  <section id="scaling">
+    <h2><span class="sec-num">7</span>网络结构缩放与参数量对比器（单位：<code>B</code> = 十亿参数）</h2>
+    <div class="card">
+      <p class="muted" style="margin-top: 0;">点击下方预设切换不同实验配置，实时查看 <code>OC2Backbone</code>、<code>OC2Dynamics</code>、<code>OC2Decoder</code> 各自参数量占比及对应训练命令。</p>
+      <div class="tabs" id="presetTabs"></div>
+
+      <div id="presetStats" class="grid-4" style="margin-bottom: 14px;"></div>
+
+      <div class="bar-track" id="presetBar"></div>
+      <div class="legend">
+        <span class="legend-item"><span class="dot" style="background: var(--c-bb)"></span>OC2Backbone</span>
+        <span class="legend-item"><span class="dot" style="background: var(--c-dyn)"></span>OC2Dynamics</span>
+        <span class="legend-item"><span class="dot" style="background: var(--c-dec)"></span>OC2Decoder</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px; gap: 10px; flex-wrap: wrap;">
+        <strong style="font-size: 13px;">对应 <code>train_wm.py</code> 启动命令</strong>
+        <button class="btn" id="copyCmdBtn" type="button">复制命令</button>
+      </div>
+      <pre><code id="presetCmd"></code></pre>
+
+      <details>
+        <summary>查看全部 8 组预设参数量总表（单位：B）</summary>
+        <div class="table-wrap" style="margin-top: 10px;">
+          <table>
+            <thead>
+              <tr>
+                <th>预设</th>
+                <th><code>d / bb / dyn / h / ff</code></th>
+                <th class="num">Backbone (B)</th>
+                <th class="num">Dynamics (B)</th>
+                <th class="num">Decoder (B)</th>
+                <th class="num">Total (B)</th>
+              </tr>
+            </thead>
+            <tbody id="allPresetsBody"></tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- Section 8: Real Recording Forward Probe -->
+  <section id="probe">
+    <h2><span class="sec-num">8</span>真实录像单步前向探针（Real Recording Forward Probe）</h2>
+    <div class="card">
+      <div id="probeBanner" class="callout" style="margin-top: 0; margin-bottom: 14px;"></div>
+      <div class="grid-2">
+        <div>
+          <h3>8.1 本步真实厨师动作与位置变化</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>厨师</th><th>方向</th><th>按键</th><th>本步释放物品 (spawn)</th><th>pos(t) → pos(t+1)</th></tr>
+              </thead>
+              <tbody id="probeChefsBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h3>8.2 各实体组隐状态范数演化（<code>h_t → Δh → h_next</code>）</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Token 组</th><th>行号</th><th class="num">有效 / 槽位</th><th class="num">‖h_t‖₂</th><th class="num">‖Δh‖₂</th><th class="num">‖h_next‖₂</th></tr>
+              </thead>
+              <tbody id="probeNormsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const DATA = {
+  total_obs_dim: 3707,
+  params: {
+    backbone: 689840, backbone_b: "0.00069B",
+    dynamics: 283864, dynamics_b: "0.00028B",
+    decoder: 555029, decoder_b: "0.00056B",
+    total: 1528733, total_b: "0.00153B",
+    bb_parts: [
+      { name: "obj_emb", io: "Embedding(64, 32)", n: 2048 },
+      { name: "station_emb", io: "Embedding(64, 16)", n: 1024 },
+      { name: "item.linear (ItemEncoder)", io: "92 → 128 + ReLU", n: 11904 },
+      { name: "global_proj", io: "7 → 128 → 128", n: 17536 },
+      { name: "order_proj", io: "202 → 128", n: 22016 },
+      { name: "chef_proj", io: "145 → 128 → 128", n: 35200 },
+      { name: "station_proj", io: "150 → 128 → 128", n: 35840 },
+      { name: "loose_proj", io: "128 → 128 → 128", n: 33024 },
+      { name: "readout", io: "Parameter [1, 1, 128]", n: 128 },
+      { name: "transformer (4L)", io: "BiasedTransformer × 4 + LN", n: 531120 }
+    ],
+    dec_parts: [
+      { name: "Global 头", slice: "h_next[:, 0]", out: "global_cont [B, 7]", mode: "连续残差 (x_t + Δx)", n: 17415 },
+      { name: "Order 头", slice: "h_next[:, 1:6]", out: "mask [B,5] · cont [B,5,5] · codes [B,5,6,64]", mode: "BCE + 连续残差 + 64类 CE", n: 91526 },
+      { name: "Chef 头", slice: "h_next[:, 6:10]", out: "cont [B,4,22] · bin [B,4,4] · codes [B,4,7,64]", mode: "连续残差 + BCE + 64类 CE (变化加权)", n: 102170 },
+      { name: "Spawn 头 (厨师共享)", slice: "h_next[:, 6:10]", out: "flag [B,4] · cont [B,4,12] · codes [B,4,7,64]", mode: "BCE(pos_w=10) + 手持物品残差 + 64类 CE", n: 100685 },
+      { name: "Station 头", slice: "h_next[:, 10:58]", out: "cont [B,48,15] · bin [B,48,1] · codes [B,48,7,64]", mode: "连续残差 + BCE + 64类 CE (变化加权)", n: 101072 },
+      { name: "Loose 头 (留存)", slice: "h_next[:, 58:122]", out: "stay [B,64] · cont [B,64,12] · codes [B,64,7,64]", mode: "留存 BCE + 连续残差 + 64类 CE", n: 100685 },
+      { name: "EdgeHead (J/K 边)", slice: "h_chefs × h_targets", out: "st_j/k [B,48,4] · lo_j/k [B,64,4]", mode: "双线性点积 (edge_dim=32, bias=-3) + BCE", n: 16514 },
+      { name: "Reward & Done 头", slice: "h_next[:, 122]", out: "reward [B] · done_logit [B]", mode: "非零加权 SmoothL1 + 稀疏正例 BCE", n: 24962 }
+    ]
+  },
+  presets: [
+    { name: "E0 Baseline (默认)", d: 128, bb_l: 4, dyn_l: 2, h: 4, ff: 256, lr: "3e-4", wd: "1e-4", bb: 689840, dyn: 283864, dec: 555029, total: 1528733, run: "runs/wm_E0_base" },
+    { name: "E1 MoreHeads", d: 128, bb_l: 4, dyn_l: 2, h: 8, ff: 256, lr: "3e-4", wd: "1e-4", bb: 690400, dyn: 284144, dec: 555029, total: 1529573, run: "runs/wm_E1_h8" },
+    { name: "E2 DeepDyn", d: 128, bb_l: 4, dyn_l: 4, h: 4, ff: 256, lr: "3e-4", wd: "1e-4", bb: 689840, dyn: 549296, dec: 555029, total: 1794165, run: "runs/wm_E2_dyn4" },
+    { name: "E3 DeepBB", d: 128, bb_l: 6, dyn_l: 2, h: 4, ff: 256, lr: "3e-4", wd: "1e-4", bb: 955272, dyn: 283864, dec: 555029, total: 1794165, run: "runs/wm_E3_bb6" },
+    { name: "E4 Wide192", d: 192, bb_l: 4, dyn_l: 2, h: 6, ff: 384, lr: "2e-4", wd: "3e-4", bb: 1524552, dyn: 634596, dec: 1015669, total: 3174817, run: "runs/wm_E4_d192" },
+    { name: "E5 Wide256", d: 256, bb_l: 4, dyn_l: 2, h: 8, ff: 512, lr: "2e-4", wd: "1e-3", bb: 2686944, dyn: 1124592, dec: 1599189, total: 5410725, run: "runs/wm_E5_d256" },
+    { name: "E6 FFN512", d: 128, bb_l: 4, dyn_l: 2, h: 4, ff: 512, lr: "3e-4", wd: "3e-4", bb: 953008, dyn: 415448, dec: 555029, total: 1923485, run: "runs/wm_E6_ff512" },
+    { name: "E8 Large", d: 256, bb_l: 6, dyn_l: 3, h: 8, ff: 512, lr: "1.5e-4", wd: "1e-3", bb: 3741904, dyn: 1652072, dec: 1599189, total: 6993165, run: "runs/wm_E8_large" }
+  ],
+  schemas: [
+    {
+      name: "global", label: "Global (1 × 7)", max_rows: 1, n_codes: 0, n_nums: 7, dim: 7,
+      desc: "全局对局状态，恒为有效，无离散编码通道。",
+      fields: [
+        { name: "time_remaining", kind: "num", size: 3, role: "time", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "multiplier", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测 + clamp[0,4]" },
+        { name: "time_until_order", kind: "num", size: 3, role: "time", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" }
+      ]
+    },
+    {
+      name: "order", label: "Order (5 × 16)", max_rows: 5, n_codes: 6, n_nums: 10, dim: 16,
+      desc: "最多 5 个激活订单；slot_onehot 为静态位次编码，推理时固定填回单位阵。",
+      fields: [
+        { name: "needs", kind: "code", size: 6, role: "dynamic", dist: "categorical", wm: "6 × 64类 CE（按 next_order_mask 加权）" },
+        { name: "remaining", kind: "num", size: 3, role: "time", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "remaining_ratio", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "base_score", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测 + clamp≥0" },
+        { name: "slot_onehot", kind: "num", size: 5, role: "static", dist: "binary", wm: "静态透传（推理填单位阵 eye(5)）" }
+      ]
+    },
+    {
+      name: "chef", label: "Chef (4 × 37)", max_rows: 4, n_codes: 8, n_nums: 29, dim: 37,
+      desc: "最多 4 名厨师（自身 17 维数值 + 附带 20 维手持 Item）。prev_buttons 记录上一帧 rlInput J/K/L，推理时由 A_t 确定性覆写。",
+      fields: [
+        { name: "pos", kind: "num", size: 2, role: "dynamic", dist: "continuous", wm: "残差连续预测（亦用于空间偏置 p_i）" },
+        { name: "facing", kind: "num", size: 2, role: "dynamic", dist: "continuous", wm: "残差连续预测" },
+        { name: "vel", kind: "num", size: 2, role: "dynamic", dist: "continuous", wm: "残差连续预测" },
+        { name: "dash_timer", kind: "num", size: 3, role: "time", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "j_target_rel", kind: "num", size: 2, role: "derived", dist: "continuous", wm: "残差连续预测" },
+        { name: "has_j_target", kind: "num", size: 1, role: "derived", dist: "binary", wm: "BCE 二值预测" },
+        { name: "k_target_rel", kind: "num", size: 2, role: "derived", dist: "continuous", wm: "残差连续预测" },
+        { name: "has_k_target", kind: "num", size: 1, role: "derived", dist: "binary", wm: "BCE 二值预测" },
+        { name: "is_chopping", kind: "num", size: 1, role: "dynamic", dist: "binary", wm: "BCE 二值预测" },
+        { name: "is_washing", kind: "num", size: 1, role: "dynamic", dist: "binary", wm: "BCE 二值预测" },
+        { name: "prev_buttons", kind: "num", size: 3, role: "prev_action", dist: "binary", wm: "不预测！推理时由 A_t[..., 9:12] 确定性覆写" },
+        { name: "item.* (手持物品)", kind: "code+num", size: "8c+12n", role: "dynamic", dist: "mixed", wm: "7×64类 CE（变化加权）+ 12 维连续残差；item.station 恒为 0" }
+      ]
+    },
+    {
+      name: "station", label: "Station (48 × 35)", max_rows: 48, n_codes: 9, n_nums: 26, dim: 35,
+      desc: "最多 48 个工作台（自身 1c+14n + 附带 20 维台上 Item）。注意：j/k_target_flags 在 Backbone 中剥离并转为对称注意力偏置 rel。",
+      fields: [
+        { name: "kind", kind: "code", size: 1, role: "static", dist: "categorical", wm: "静态透传（station_emb 嵌入）" },
+        { name: "pos", kind: "num", size: 2, role: "dynamic", dist: "continuous", wm: "残差连续预测（支持移动木筏）" },
+        { name: "size", kind: "num", size: 2, role: "static", dist: "continuous", wm: "静态透传" },
+        { name: "on_fire", kind: "num", size: 1, role: "dynamic", dist: "binary", wm: "BCE 二值预测" },
+        { name: "fire_strength", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "j_target_flags", kind: "num", size: 4, role: "derived", dist: "binary", wm: "剥离出特征 → 转为 rel 偏置，由 EdgeHead 双线性预测" },
+        { name: "k_target_flags", kind: "num", size: 4, role: "derived", dist: "binary", wm: "剥离出特征 → 转为 rel 偏置，由 EdgeHead 双线性预测" },
+        { name: "item.* (台上物品)", kind: "code+num", size: "8c+12n", role: "dynamic", dist: "mixed", wm: "7×64类 CE + 12 维连续残差；item.station 由 kind 确定性填回" }
+      ]
+    },
+    {
+      name: "loose", label: "Loose (64 × 28)", max_rows: 64, n_codes: 8, n_nums: 20, dim: 28,
+      desc: "最多 64 个散放/飞行物品（8 维 J/K 标记 + 20 维 Item）。训练时用 loose_ids 原地对齐留存物品，新释放物品归厨师 spawn 头。",
+      fields: [
+        { name: "j_target_flags", kind: "num", size: 4, role: "derived", dist: "binary", wm: "剥离出特征 → 转为 rel 偏置，由 EdgeHead 双线性预测" },
+        { name: "k_target_flags", kind: "num", size: 4, role: "derived", dist: "binary", wm: "剥离出特征 → 转为 rel 偏置，由 EdgeHead 双线性预测" },
+        { name: "item.* (散放物品)", kind: "code+num", size: "8c+12n", role: "dynamic", dist: "mixed", wm: "loose_stay BCE + 7×64类 CE + 12 维连续残差；item.station 恒为 0" }
+      ]
+    },
+    {
+      name: "item", label: "Item 公共模板 (20)", max_rows: 1, n_codes: 8, n_nums: 12, dim: 20,
+      desc: "所有物品（手持 / 台上 / 散放）共用同一个 20 维模板（8 离散编码 + 12 连续数值），并共用同一个单层 ItemEncoder (92 → d + ReLU)。",
+      fields: [
+        { name: "container", kind: "code", size: 1, role: "dynamic", dist: "categorical", wm: "obj_emb (32d) + 64类 CE 预测" },
+        { name: "contents", kind: "code", size: 6, role: "dynamic", dist: "categorical", wm: "6 个 obj_emb 求和 (32d) + 6×64类 CE 预测" },
+        { name: "station", kind: "code", size: 1, role: "derived", dist: "categorical", wm: "station_emb (16d)；不单独预测，推理确定性填回" },
+        { name: "pos", kind: "num", size: 2, role: "dynamic", dist: "continuous", wm: "残差连续预测" },
+        { name: "height", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测" },
+        { name: "vel", kind: "num", size: 3, role: "dynamic", dist: "continuous", wm: "残差连续预测（支持抛物线飞行物品）" },
+        { name: "progress", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "cook_time", kind: "num", size: 3, role: "time", dist: "continuous", wm: "残差连续预测 + clamp[0,1]" },
+        { name: "burn_progress", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测" },
+        { name: "stack_size", kind: "num", size: 1, role: "dynamic", dist: "continuous", wm: "残差连续预测" }
+      ]
+    }
+  ],
+  probe: {
+    episode: "20261203_000720_798_level2",
+    level: "Story 1-2",
+    step: 289,
+    counts: { order: 4, chef: 2, station: 24, loose: 2, active_tokens: 34, pad_tokens: 89, j_edges: 2, k_edges: 2, loose_stay: 2, spawn: 1, reward: 0.0, terminated: false },
+    chef_actions: [
+      { chef: 0, dir: "左上", buttons: "无", spawn: true, pos_t: [4.62, 6.22], pos_t1: [4.51, 6.45] },
+      { chef: 1, dir: "右下", buttons: "J+K", spawn: false, pos_t: [10.02, 4.92], pos_t1: [10.35, 4.92] }
+    ],
+    group_norms: [
+      { group: "Global", rows: "0", valid: 1, total: 1, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.847 },
+      { group: "Order", rows: "1..5", valid: 4, total: 5, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.821 },
+      { group: "Chef", rows: "6..9", valid: 2, total: 4, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.814 },
+      { group: "Station", rows: "10..57", valid: 24, total: 48, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.872 },
+      { group: "Loose", rows: "58..121", valid: 2, total: 64, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.863 },
+      { group: "Readout", rows: "122", valid: 1, total: 1, h_t_norm: 11.314, delta_h_norm: 11.314, h_next_norm: 21.866 }
+    ]
+  }
+};
+
+const NODE_INFO = {
+  raw_snap: {
+    title: "原始游戏快照 JSON",
+    stage: "Stage 1 · 输入",
+    params: "无参数",
+    file: "rl/src/oc2rl/recording.py",
+    io: "steps.jsonl.gz 每行快照 (每 6 帧 = 0.1s 采样一次)",
+    desc: "由 C# 侧 RLMod 导出的单帧游戏完整状态，包含网格坐标变换（grids）、剩余时间（flow）、分数与连击（score）、激活订单（orders）、厨师位置/朝向/速度/目标/rlInput（chefs）、所有工作台（stations）与所有物品（items）。"
+  },
+  encoder_obs: {
+    title: "观测编码器 encode() + schema.py",
+    stage: "Stage 1 · 观测编码",
+    params: "无参数（确定性编码）",
+    file: "rl/src/oc2rl/encoder.py · schema.py",
+    io: "snapshot dict → 13 个定长数组（总计 3,707 维，CODE_LIMIT=64）",
+    desc: "合并堆叠物品、归属手持/台上/散放三类物品、转换网格坐标、将时间转为 3 维多尺度编码，并将 chef.rlInput 编码为 prev_buttons。所有列索引、role 与 dist 均由 schema.py 统一定义。"
+  },
+  meta_ids: {
+    title: "跨帧对齐元数据（不入模型）",
+    stage: "Stage 1 · 离线对齐辅助",
+    params: "无参数",
+    file: "rl/src/oc2rl/encoder.py · env.py",
+    io: "loose_ids [64] int64 · chef_held_ids [4] int64（空位 -1）",
+    desc: "记录当前帧每个散放槽位与每位厨师手持物品的 Unity entityId。env.py 的 _OBS_META_FIELDS 会把这两个字段从观测字典剔除，防止 ID 泄露进网络；离线训练时由 wm_data.py 用于 O(1) 精确跨帧对齐。"
+  },
+  bb_embed: {
+    title: "共享词表嵌入 + ItemEncoder + 5 类实体投影",
+    stage: "Stage 2 · OC2Backbone 前端",
+    params: "0.00016B (158,720)",
+    file: "rl/src/oc2rl/model.py",
+    io: "obs dict → x₀ [B, 123, d]（无效补位槽清零）",
+    desc: "obj_emb(64×32) 与 station_emb(64×16) 被订单、厨师、工作台、散放物品全局共享；ItemEncoder(92→128+ReLU) 将任意 20 维物品压成 d 维；Station 与 Loose 剥离 8 维 J/K 标记后投影，最后拼装 122 个实体 token 与 1 个可学习 readout token。"
+  },
+  bb_tf: {
+    title: "OC2Backbone · BiasedTransformer × 4",
+    stage: "Stage 2 · OC2Backbone 主干",
+    params: "0.00053B (531,120)",
+    file: "rl/src/oc2rl/model.py",
+    io: "x₀ [B, 123, d] + (pad, rel, delta, both) → h_t [B, 123, d]",
+    desc: "4 层 Pre-LN Transformer，显式调用 F.scaled_dot_product_attention 注入 4D 偏置 [B, H, 123, 123]，末尾接 LayerNorm。输出 BackboneOutput 同时服务 RL 策略/价值头与 World Model 动态模型。"
+  },
+  bb_bias: {
+    title: "3 类注意力偏置（由 Backbone 构造并透传给 Dynamics）",
+    stage: "Stage 2 → 3 · 共享几何与关系偏置",
+    params: "含在各 BiasedTransformer 层内",
+    file: "rl/src/oc2rl/model.py (build_relations / build_positions)",
+    io: "pad [B,123] · rel [B,2,123,123] · delta [B,123,123,2] · both [B,123,123]",
+    desc: "1) pad 屏蔽补位槽；2) rel 为厨师与 J/K 目标的对称关系边（乘以每层每头可学习标量 rel_bias）；3) delta=(p_j-p_i)/10 经每层独立 MLP(2→32→H) 产生空间相对位置偏置（平移不变）。"
+  },
+  dyn_act: {
+    title: "动作输入 actions_onehot",
+    stage: "Stage 3 · 动作条件",
+    params: "无参数",
+    file: "rl/src/oc2rl/env.py · world_model.py",
+    io: "[B, n_chefs, 12] → _pad_actions → [B, 4, 12]",
+    desc: "每位厨师的动作编码为 12 维向量：前 9 维为 8 方向+静止 one-hot，后 3 维为 J（拿/放）、K（切/扔/灭火）、L（冲刺）独立二值按键。不足 4 位厨师时自动补零并乘以 chef_mask。"
+  },
+  dyn_fuse: {
+    title: "厨师共享加性动作融合",
+    stage: "Stage 3 · OC2Dynamics 前端",
+    params: "0.00002B (18,176)",
+    file: "rl/src/oc2rl/world_model.py (OC2Dynamics)",
+    io: "h_t[:, 6:10] + action_proj(a_pad) * chef_mask → h_in [B, 123, d]",
+    desc: "action_proj = MLP(12→d→d) 在所有厨师间权重共享，以加性方式叠加到对应厨师 token 上，非厨师 token 保持不变。天然保持厨师置换等变性。"
+  },
+  dyn_tf: {
+    title: "OC2Dynamics · BiasedTransformer × 2",
+    stage: "Stage 3 · OC2Dynamics 传播层",
+    params: "0.00027B (265,688)",
+    file: "rl/src/oc2rl/world_model.py (OC2Dynamics)",
+    io: "h_in [B, 123, d] + 复用 (pad, rel, delta, both) → Δh [B, 123, d]",
+    desc: "复用同一 BiasedTransformer 类（默认 2 层），直接复喂 Backbone 计算好的补位、J/K 关系与相对位置偏置，把厨师动作影响沿 J/K 交互边和空间邻域传播至工作台、散放物品、订单与读出 token。"
+  },
+  dyn_res: {
+    title: "跨步大残差连接",
+    stage: "Stage 3 · 潜空间状态转移",
+    params: "无参数",
+    file: "rl/src/oc2rl/world_model.py (OC2Dynamics.forward)",
+    io: "h_next = h_t + Δh  [B, 123, d]",
+    desc: "利用 6 帧单步中大多数实体状态保持不变的物理先验，令动态模型默认恒等、只学增量 Δh，大幅加速收敛并减少漂移。"
+  },
+  dec_entity: {
+    title: "Schema 驱动多实体解码头",
+    stage: "Stage 4 · OC2Decoder",
+    params: "0.00041B (412,868)",
+    file: "rl/src/oc2rl/world_model.py (OC2Decoder)",
+    io: "h_next 对应实体切片 → 连续残差 + 二值 logits + 64类 code logits",
+    desc: "所有预测列索引均由 schema.py 的 num_indices/code_indices 自动派生：连续字段一律采用残差预测 (obs_t + Δ)，二值字段用 BCE，64 类物品/食材编码用 CrossEntropy。"
+  },
+  dec_spawn: {
+    title: "厨师共享 Spawn 解码头（held → loose）",
+    stage: "Stage 4 · OC2Decoder",
+    params: "0.00010B (100,685)",
+    file: "rl/src/oc2rl/world_model.py (OC2Decoder)",
+    io: "h_next[:, 6:10] → spawn_logit [B,4], spawn_cont [B,4,12], spawn_codes [B,4,7,64]",
+    desc: "专门预测厨师本步丢/扔到地面或空中的新散放物品，连续数值以厨师当前手持物品数值为残差基准。覆盖真实录像 99.66% 的新散放物品，彻底免去空槽位与集合匹配。"
+  },
+  dec_edge_rew: {
+    title: "EdgeHead 双线性 J/K 边头 + Reward / Done 头",
+    stage: "Stage 4 · OC2Decoder",
+    params: "0.00004B (41,476)",
+    file: "rl/src/oc2rl/world_model.py (EdgeHead / OC2Decoder)",
+    io: "(h_chefs, h_targets) → J/K logits [B, 112, 4]；h_readout → reward, done",
+    desc: "EdgeHead 通过厨师 Query 与工作台/散放物品 Key 的缩放点积预测下一帧 J/K 交互边（bias 初始化为 -3.0 适配稀疏正例）；Reward 与 Done 头接在 h_next[:, 122] 读出 token 上。"
+  },
+  align_store: {
+    title: "离线跨帧对齐与批采样存储",
+    stage: "离线训练数据流",
+    params: "无参数",
+    file: "rl/src/oc2rl/wm_data.py",
+    io: "Episode → align_loose_and_spawn → WMTransitionStore",
+    desc: "利用 loose_ids 原地对齐留存散放物品，利用 chef_held_ids 归属新释放散放物品；按关卡分层整局划分训练/验证集，并通过帧缓冲实现 O_t / O_{t+1} 零冗余存储。"
+  },
+  rl_branch: {
+    title: "共享主干迁移 → RL 策略网络 OC2Net",
+    stage: "下游强化学习复用",
+    params: "加载 backbone_state_dict (0.00069B)",
+    file: "rl/src/oc2rl/model.py · scripts/train_wm.py",
+    io: "best.pt['backbone_state_dict'] → OC2Net.backbone (strict=True)",
+    desc: "离线训练 World Model 保存的 best.pt 独立包含 backbone_state_dict，可直接无损加载到 OC2Net.backbone，为 PPO 在线训练提供已理解空间几何、物品合成与交互规则的强表征初始化。"
+  },
+  predict_next: {
+    title: "单步推理 predict_next() 重建同构 Ô_{t+1}",
+    stage: "Stage 4 · 推理输出",
+    params: "确定性后处理",
+    file: "rl/src/oc2rl/world_model.py (OC2WorldModel.predict_next)",
+    io: "(obs_t, actions_onehot) → (next_obs dict, pred_reward, pred_done)",
+    desc: "输出与 OC2Env.observation_space 完全同构的下一帧观测字典：透传静态字段、由 A_t 覆写 prev_buttons、填回 station.item.station、clamp 物理范围、清零无效槽，并把触发 spawn 的新物品写入空闲 loose 槽位。"
+  }
+};
+
+const TOKEN_GROUPS = [
+  { name: "Global (行 0)", count: "1 token", color: "var(--c-global)", detail: "全局状态（剩余时间、连击倍率、出单倒计时，7 维连续值）→ MLP(7→128→128)。恒为有效，无空间坐标（both=False）。" },
+  { name: "Order (行 1..5)", count: "5 tokens", color: "var(--c-order)", detail: "最多 5 个订单：6 个需求食材经 obj_emb(64×32) 拼接（192 维）+ 10 维数值 = 202 维 → Linear(202→128)+ReLU。按 order_mask 屏蔽补位，无空间坐标。" },
+  { name: "Chef (行 6..9)", count: "4 tokens", color: "var(--c-chef)", detail: "最多 4 名厨师：17 维自身数值（含 prev_buttons）+ 128 维手持 ItemEncoder = 145 维 → MLP(145→128→128)。有空间坐标 pos；OC2Dynamics 的加性动作融合直接注入此 4 行。" },
+  { name: "Station (行 10..57)", count: "48 tokens", color: "var(--c-station)", detail: "最多 48 个工作台：station_emb(16) + 6 维自身数值（已剥离 8 维 J/K 标记）+ 128 维台上 ItemEncoder = 150 维 → MLP(150→128→128)。有空间坐标 pos，参与 J/K 边与空间偏置。" },
+  { name: "Loose (行 58..121)", count: "64 tokens", color: "var(--c-loose)", detail: "最多 64 个散放/飞行物品：已剥离 8 维 J/K 标记，仅将 128 维 ItemEncoder → MLP(128→128→128)。有空间坐标 item.pos，参与 J/K 边与空间偏置。" },
+  { name: "Readout (行 122)", count: "1 token", color: "var(--c-readout)", detail: "全局可学习汇聚 token [1, 1, d]。恒为有效，无空间坐标；经过 Backbone 后送入 PPO 价值头，经过 Dynamics 后送入 World Model 的 reward_head 与 done_head。" }
+];
+
+function fmtB(n) {
+  return (n / 1e9).toFixed(5) + "B";
+}
+
+function roleBadge(role) {
+  const map = {
+    dynamic: ["pill-dyn", "dynamic"],
+    static: ["pill-sta", "static"],
+    derived: ["pill-der", "derived"],
+    prev_action: ["pill-act", "prev_action"],
+    time: ["pill-tim", "time"]
+  };
+  const [cls, txt] = map[role] || ["pill-sta", role];
+  return `<span class="pill ${cls}">${txt}</span>`;
+}
+
+// 1. Inspector
+function renderNode(key) {
+  const info = NODE_INFO[key];
+  if (!info) return;
+  document.querySelectorAll(".node-box").forEach(el => {
+    el.classList.toggle("active", el.dataset.node === key);
+  });
+  document.getElementById("nodeInspector").innerHTML = `
+    <div class="inspector-head">
+      <div>
+        <span class="pill pill-dyn" style="margin-right: 8px;">${info.stage}</span>
+        <strong style="font-size: 15.5px;">${info.title}</strong>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <span class="pill pill-ok mono">${info.params}</span>
+        <code style="font-size: 12px;">${info.file}</code>
+      </div>
+    </div>
+    <div style="font-size: 13px; margin-bottom: 6px;"><strong>输入 / 输出：</strong><code class="mono">${info.io}</code></div>
+    <div style="font-size: 13.5px; color: var(--text-muted);">${info.desc}</div>
+  `;
+}
+
+document.querySelectorAll(".node-box").forEach(el => {
+  el.addEventListener("click", () => renderNode(el.dataset.node));
+});
+renderNode("raw_snap");
+
+// 2. Schema Tabs
+function renderSchema(idx) {
+  const sc = DATA.schemas[idx];
+  document.querySelectorAll("#schemaTabs .tab-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+  document.getElementById("schemaSummary").innerHTML =
+    `<strong>${sc.label}</strong>：<code>max_rows=${sc.max_rows}</code>，<code>n_codes=${sc.n_codes}</code>，<code>n_nums=${sc.n_nums}</code>，单行 <code>${sc.dim}</code> 维。${sc.desc}`;
+  document.getElementById("schemaTableBody").innerHTML = sc.fields.map(f => `
+    <tr>
+      <td><code>${f.name}</code></td>
+      <td class="mono">${f.kind}</td>
+      <td class="num mono">${f.size}</td>
+      <td>${roleBadge(f.role)}</td>
+      <td class="mono">${f.dist}</td>
+      <td>${f.wm}</td>
+    </tr>
+  `).join("");
+}
+
+const schemaTabs = document.getElementById("schemaTabs");
+DATA.schemas.forEach((sc, idx) => {
+  const btn = document.createElement("button");
+  btn.className = "tab-btn";
+  btn.type = "button";
+  btn.textContent = sc.label;
+  btn.addEventListener("click", () => renderSchema(idx));
+  schemaTabs.appendChild(btn);
+});
+renderSchema(2); // 默认展示 Chef（最能体现 prev_buttons 与 Item）
+
+// 3. Token strip & BB parts
+function renderTokenGroup(idx) {
+  const g = TOKEN_GROUPS[idx];
+  document.getElementById("tokenDetail").style.borderLeftColor = g.color;
+  document.getElementById("tokenDetail").innerHTML = `<strong>${g.name} · ${g.count}</strong><br/>${g.detail}`;
+}
+document.querySelectorAll("#tokenStrip .tok-seg").forEach(seg => {
+  seg.addEventListener("click", () => renderTokenGroup(Number(seg.dataset.grp)));
+});
+renderTokenGroup(2);
+
+document.getElementById("bbPartsBody").innerHTML =
+  DATA.params.bb_parts.map(p => `
+    <tr>
+      <td><code>${p.name}</code></td>
+      <td class="mono">${p.io}</td>
+      <td class="num mono">${fmtB(p.n)}</td>
+    </tr>
+  `).join("") +
+  `<tr><td><strong>OC2Backbone 总计</strong></td><td class="muted">含共享词表去重</td><td class="num mono"><strong>${DATA.params.backbone_b}</strong></td></tr>`;
+
+// 5. Decoder parts
+document.getElementById("decPartsBody").innerHTML =
+  DATA.params.dec_parts.map(p => `
+    <tr>
+      <td><strong>${p.name}</strong></td>
+      <td class="mono">${p.slice}</td>
+      <td class="mono">${p.out}</td>
+      <td>${p.mode}</td>
+      <td class="num mono">${fmtB(p.n)}</td>
+    </tr>
+  `).join("") +
+  `<tr><td colspan="4"><strong>OC2Decoder 总计</strong></td><td class="num mono"><strong>${DATA.params.decoder_b}</strong></td></tr>`;
+
+// 7. Scaling Presets
+let currentCmd = "";
+function renderPreset(idx) {
+  const p = DATA.presets[idx];
+  document.querySelectorAll("#presetTabs .tab-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+  const pctBB = (p.bb / p.total * 100).toFixed(1);
+  const pctDyn = (p.dyn / p.total * 100).toFixed(1);
+  const pctDec = (p.dec / p.total * 100).toFixed(1);
+
+  document.getElementById("presetStats").innerHTML = `
+    <div class="stat-card" style="border-top-color: var(--c-bb)">
+      <div class="stat-label">OC2Backbone (${p.bb_l}L, h=${p.h})</div>
+      <div class="stat-value mono">${fmtB(p.bb)}</div>
+      <div class="stat-sub">占比 ${pctBB}%</div>
+    </div>
+    <div class="stat-card" style="border-top-color: var(--c-dyn)">
+      <div class="stat-label">OC2Dynamics (${p.dyn_l}L, h=${p.h})</div>
+      <div class="stat-value mono">${fmtB(p.dyn)}</div>
+      <div class="stat-sub">占比 ${pctDyn}%</div>
+    </div>
+    <div class="stat-card" style="border-top-color: var(--c-dec)">
+      <div class="stat-label">OC2Decoder + EdgeHead</div>
+      <div class="stat-value mono">${fmtB(p.dec)}</div>
+      <div class="stat-sub">占比 ${pctDec}%</div>
+    </div>
+    <div class="stat-card" style="border-top-color: var(--text)">
+      <div class="stat-label">OC2WorldModel 总参数量</div>
+      <div class="stat-value mono">${fmtB(p.total)}</div>
+      <div class="stat-sub">d=${p.d}, d_ff=${p.ff}</div>
+    </div>
+  `;
+
+  document.getElementById("presetBar").innerHTML = `
+    <div class="bar-fill" style="width:${pctBB}%; background: var(--c-bb)">BB ${pctBB}%</div>
+    <div class="bar-fill" style="width:${pctDyn}%; background: var(--c-dyn)">Dyn ${pctDyn}%</div>
+    <div class="bar-fill" style="width:${pctDec}%; background: var(--c-dec)">Dec ${pctDec}%</div>
+  `;
+
+  currentCmd = `python scripts/train_wm.py --cache ~/oc2_wm/cache/wm_cache.pt --epochs 50 --batch-size 256 --seed 0 --lr ${p.lr} --weight-decay ${p.wd} --d-model ${p.d} --backbone-layers ${p.bb_l} --dyn-layers ${p.dyn_l} --n-heads ${p.h} --d-ff ${p.ff} --run-dir ${p.run}`;
+  document.getElementById("presetCmd").textContent = currentCmd;
+}
+
+const presetTabs = document.getElementById("presetTabs");
+DATA.presets.forEach((p, idx) => {
+  const btn = document.createElement("button");
+  btn.className = "tab-btn";
+  btn.type = "button";
+  btn.textContent = p.name;
+  btn.addEventListener("click", () => renderPreset(idx));
+  presetTabs.appendChild(btn);
+});
+renderPreset(0);
+
+document.getElementById("copyCmdBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("copyCmdBtn");
+  try {
+    await navigator.clipboard.writeText(currentCmd);
+    btn.textContent = "已复制";
+    setTimeout(() => { btn.textContent = "复制命令"; }, 1400);
+  } catch {
+    btn.textContent = "请手动选择复制";
+  }
+});
+
+document.getElementById("allPresetsBody").innerHTML = DATA.presets.map(p => `
+  <tr>
+    <td><strong>${p.name}</strong></td>
+    <td class="mono">${p.d} / ${p.bb_l} / ${p.dyn_l} / ${p.h} / ${p.ff}</td>
+    <td class="num mono">${fmtB(p.bb)}</td>
+    <td class="num mono">${fmtB(p.dyn)}</td>
+    <td class="num mono">${fmtB(p.dec)}</td>
+    <td class="num mono"><strong>${fmtB(p.total)}</strong></td>
+  </tr>
+`).join("");
+
+// 8. Real Recording Probe
+const pr = DATA.probe;
+document.getElementById("probeBanner").innerHTML = `
+  <strong>真实采样帧：</strong>录像 <code>${pr.episode}</code>（${pr.level}）第 <code>${pr.step}</code> 步 → 有效 Token <strong>${pr.counts.active_tokens} / 123</strong>（补位 ${pr.counts.pad_tokens}），
+  J 边 <strong>${pr.counts.j_edges}</strong> 条、K 边 <strong>${pr.counts.k_edges}</strong> 条，已有散放物品 <strong>${pr.counts.loose}</strong> 个（全部留存 <code>loose_stay=${pr.counts.loose_stay}</code>），
+  且本步触发 <strong><code>spawn = ${pr.counts.spawn}</code></strong>（厨师 0 释放手持物品成为新散放物品），真实单步奖励 <code>${pr.counts.reward}</code>。
+`;
+
+document.getElementById("probeChefsBody").innerHTML = pr.chef_actions.map(c => `
+  <tr>
+    <td><strong>厨师 ${c.chef}</strong></td>
+    <td>${c.dir}</td>
+    <td class="mono">${c.buttons}</td>
+    <td>${c.spawn ? '<span class="pill pill-act">触发 spawn (held→loose)</span>' : '<span class="pill pill-sta">否</span>'}</td>
+    <td class="mono">[${c.pos_t.join(", ")}] → [${c.pos_t1.join(", ")}]</td>
+  </tr>
+`).join("");
+
+document.getElementById("probeNormsBody").innerHTML = pr.group_norms.map(g => `
+  <tr>
+    <td><strong>${g.group}</strong></td>
+    <td class="mono">${g.rows}</td>
+    <td class="num mono">${g.valid} / ${g.total}</td>
+    <td class="num mono">${g.h_t_norm.toFixed(3)}</td>
+    <td class="num mono">${g.delta_h_norm.toFixed(3)}</td>
+    <td class="num mono">${g.h_next_norm.toFixed(3)}</td>
+  </tr>
+`).join("");
+
+// Theme toggle
+const themeBtn = document.getElementById("themeToggle");
+themeBtn.addEventListener("click", () => {
+  const html = document.documentElement;
+  const dark = html.getAttribute("data-theme") === "dark";
+  html.setAttribute("data-theme", dark ? "light" : "dark");
+  themeBtn.textContent = dark ? "切换深色主题" : "切换浅色主题";
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1314 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OC2Backbone &amp; OC2Net 逐层输入输出与运算图解</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #f0f4f9;
+    --border: #dfe6f0;
+    --border-strong: #c2cfe0;
+    --text: #142033;
+    --text-muted: #55657d;
+    --accent: #2563eb;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 10px rgba(20, 32, 51, 0.06);
+
+    --c-global: #64748b;
+    --c-order: #d97706;
+    --c-chef: #dc2626;
+    --c-station: #0284c7;
+    --c-loose: #059669;
+    --c-readout: #7c3aed;
+    --c-ok: #059669;
+    --c-ok-bg: #d1fae5;
+    --c-warn: #d97706;
+    --c-warn-bg: #fef3c7;
+  }
+
+  [data-theme="dark"] {
+    --bg: #0d121b;
+    --surface: #151c28;
+    --surface-2: #1c2636;
+    --border: #283549;
+    --border-strong: #3b4c66;
+    --text: #e6edf7;
+    --text-muted: #93a4bc;
+    --accent: #60a5fa;
+    --accent-soft: #1d2f4d;
+    --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+
+    --c-global: #94a3b8;
+    --c-order: #fbbf24;
+    --c-chef: #f87171;
+    --c-station: #38bdf8;
+    --c-loose: #34d399;
+    --c-readout: #c084fc;
+    --c-ok: #34d399;
+    --c-ok-bg: #12382c;
+    --c-warn: #fbbf24;
+    --c-warn-bg: #3f2f12;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  code, pre, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace;
+  }
+  code {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 0.87em;
+  }
+  pre {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.55;
+    margin: 10px 0 0;
+  }
+  pre code { background: none; border: 0; padding: 0; }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1340px;
+    margin: 0 auto;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand-badge {
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav-links a {
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    padding: 5px 10px;
+    border-radius: 7px;
+  }
+  .nav-links a:hover { background: var(--surface-2); color: var(--text); }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  /* Layout */
+  .container { max-width: 1340px; margin: 0 auto; padding: 26px 24px 72px; }
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 26px 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 28px;
+  }
+  .hero h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+  .hero p { margin: 0 0 18px; color: var(--text-muted); max-width: 960px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
+  }
+  .kpi {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .kpi-val { font-size: 23px; font-weight: 800; color: var(--accent); line-height: 1.2; }
+  .kpi-label { font-size: 13px; font-weight: 600; margin-top: 4px; }
+  .kpi-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  section { margin-bottom: 32px; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .sec-desc { color: var(--text-muted); font-size: 13.5px; margin: 0; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+  }
+
+  /* Architecture SVG + detail */
+  .arch-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 1020px) { .arch-wrap { grid-template-columns: 1fr; } }
+  .svg-box {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-2);
+    padding: 12px;
+  }
+  .node { cursor: pointer; }
+  .node rect {
+    fill: var(--surface);
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+    rx: 9;
+    transition: stroke 0.15s, fill 0.15s, stroke-width 0.15s;
+  }
+  .node:hover rect { stroke: var(--accent); stroke-width: 2; }
+  .node.active rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.5; }
+  .node text { fill: var(--text); pointer-events: none; }
+  .node .sub { fill: var(--text-muted); font-size: 10.5px; }
+  .stage-box { fill: none; stroke: var(--border-strong); stroke-dasharray: 5 4; rx: 12; }
+  .stage-label { fill: var(--text-muted); font-size: 11.5px; font-weight: 700; }
+  .edge { fill: none; stroke: var(--border-strong); stroke-width: 1.6; }
+
+  .detail-panel {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .detail-panel h3 { margin: 0 0 6px; font-size: 16.5px; }
+  .tag {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .io-box { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 10px 0 12px; }
+  .io-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 12.5px;
+  }
+  .io-item .k { font-size: 11px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; }
+  .io-item .v { margin-top: 2px; font-weight: 600; }
+  .kv-list { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  .kv-list li {
+    margin-bottom: 8px;
+    padding-left: 11px;
+    border-left: 2px solid var(--border-strong);
+  }
+
+  /* Stepper */
+  .stepper-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 1fr) minmax(0, 1.45fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 920px) { .stepper-grid { grid-template-columns: 1fr; } }
+  .step-list { display: flex; flex-direction: column; gap: 6px; }
+  .step-btn {
+    text-align: left;
+    border: 1.5px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 9px 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: all 0.12s;
+  }
+  .step-btn:hover { border-color: var(--accent); }
+  .step-btn.active { background: var(--accent-soft); border-color: var(--accent); }
+  .step-idx {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--surface);
+    border: 1.5px solid var(--border-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 800;
+    flex: none;
+  }
+  .step-btn.active .step-idx { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .step-meta { min-width: 0; }
+  .step-title { font-size: 13px; font-weight: 700; }
+  .step-shape { font-size: 11.5px; color: var(--text-muted); }
+
+  .step-detail {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .step-nav { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .stat-card .k { font-size: 11px; color: var(--text-muted); }
+  .stat-card .v { font-size: 14px; font-weight: 700; margin-top: 2px; }
+
+  /* Probe canvases */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+    gap: 18px;
+  }
+  .canvas-wrap {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-2);
+    padding: 10px;
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; }
+  .probe-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .hover-info {
+    margin-top: 10px;
+    padding: 9px 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12.5px;
+    min-height: 44px;
+  }
+  .legend-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 8px;
+  }
+  .dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+
+  /* Tables */
+  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+  .pill {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.total-row td { font-weight: 700; border-top: 2px solid var(--border-strong); background: var(--surface-2); }
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .b-ok { background: var(--c-ok-bg); color: var(--c-ok); }
+  .b-warn { background: var(--c-warn-bg); color: var(--c-warn); }
+
+  .callout {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 13px 16px;
+    font-size: 13px;
+    margin-top: 14px;
+  }
+  .footer { text-align: center; color: var(--text-muted); font-size: 12.5px; margin-top: 36px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span>OC2Backbone &amp; OC2Net 逐层图解</span>
+      <span class="brand-badge">共享主干</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#flow">1. 全网数据流</a>
+      <a href="#layer-zoom">2. 单层 Transformer 显微镜</a>
+      <a href="#probe">3. 真实帧实时探针</a>
+      <a href="#layers-table">4. 逐层输入输出与参数表</a>
+      <a href="#wm-interface">5. World Model 复用接口与实现细节</a>
+    </nav>
+    <button class="theme-btn" id="themeToggle" type="button">切换深色模式</button>
+  </div>
+</header>
+
+<main class="container">
+  <section class="hero">
+    <h1>共享实体 Transformer 主干（<code>OC2Backbone</code>）与策略网络（<code>OC2Net</code>）逐层解剖</h1>
+    <p>
+      本页严格对应已落地的 <code>rl/src/oc2rl/model.py</code> 与 <code>schema.py</code>，内嵌录像 <code><span id="metaEp"></span></code>（<span id="metaLvl"></span> 第 <span id="metaStep"></span> 步）在 <code>torch.manual_seed(0)</code> 下跑过每一层的真实张量探针，逐层展开每个模块的<strong>输入形状、输出形状、具体运算、权重参数量</strong>。
+    </p>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">3,707</div>
+        <div class="kpi-label">原始观测特征维数</div>
+        <div class="kpi-sub">13 个数组（Item=20维, Chef 含 prev_J/K/L）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">123 × 128</div>
+        <div class="kpi-label">主干 Token 矩阵</div>
+        <div class="kpi-sub">1 全局 + 5 订单 + 4 厨师 + 48 台 + 64 散放 + 1 读出</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">4 层 × 4 头</div>
+        <div class="kpi-label">BiasedTransformer</div>
+        <div class="kpi-sub">Pre-LN + SDPA + 补位 / J,K 关系 / 空间相对偏置</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">689,840</div>
+        <div class="kpi-label">OC2Backbone 参数量</div>
+        <div class="kpi-sub">策略网络与 World Model 共享</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">741,312</div>
+        <div class="kpi-label">OC2Net 总参数量</div>
+        <div class="kpi-sub">主干 689,840 + 策略头 34,831 + 价值头 16,641</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 1: End-to-End Flow -->
+  <section id="flow">
+    <div class="sec-head">
+      <h2><span class="sec-num">1</span>全网逐层数据流交互图（点击任意层查看输入 / 输出 / 运算）</h2>
+      <p class="sec-desc">所有张量形状均带批次维 <code>B</code>，默认 <code>d = 128, H = 4, d_ff = 256</code></p>
+    </div>
+    <div class="card">
+      <div class="arch-wrap">
+        <div class="svg-box">
+          <svg viewBox="0 0 840 600" width="100%" style="min-width:680px;display:block">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" style="fill:var(--border-strong)"/>
+              </marker>
+            </defs>
+
+            <rect x="10" y="8" width="820" height="72" class="stage-box"/>
+            <text x="22" y="25" class="stage-label">Stage 0 · 观测输入 obs（13 个张量，schema.py 定义）</text>
+
+            <rect x="10" y="92" width="820" height="170" class="stage-box"/>
+            <text x="22" y="109" class="stage-label">Stage 1 · 共享嵌入 + ItemEncoder + 五类实体投影（无 type_emb / 无 chef_slot_emb）</text>
+
+            <rect x="10" y="274" width="820" height="90" class="stage-box"/>
+            <text x="22" y="291" class="stage-label">Stage 2 · 拼装 123 Token 矩阵 &amp; 构造三种结构偏置</text>
+
+            <rect x="10" y="376" width="820" height="92" class="stage-box"/>
+            <text x="22" y="393" class="stage-label">Stage 3 · BiasedTransformer × 4 层（Pre-LN + 4 头 SDPA + FFN）→ Final LayerNorm</text>
+
+            <rect x="10" y="480" width="820" height="110" class="stage-box"/>
+            <text x="22" y="497" class="stage-label">Stage 4 · BackboneOutput 三路下游输出头</text>
+
+            <path d="M 420 72 L 420 90" class="edge" marker-end="url(#arr)"/>
+            <path d="M 278 144 L 306 144" class="edge" marker-end="url(#arr)"/>
+            <path d="M 420 170 L 420 192" class="edge" marker-end="url(#arr)"/>
+            <path d="M 180 250 L 180 298" class="edge" marker-end="url(#arr)"/>
+            <path d="M 420 250 L 420 298" class="edge" marker-end="url(#arr)"/>
+            <path d="M 670 250 L 670 298" class="edge" marker-end="url(#arr)"/>
+            <path d="M 150 356 L 260 400" class="edge" marker-end="url(#arr)"/>
+            <path d="M 420 356 L 420 398" class="edge" marker-end="url(#arr)"/>
+            <path d="M 690 356 L 580 400" class="edge" marker-end="url(#arr)"/>
+            <path d="M 300 456 L 155 508" class="edge" marker-end="url(#arr)"/>
+            <path d="M 420 456 L 420 508" class="edge" marker-end="url(#arr)"/>
+            <path d="M 540 456 L 685 508" class="edge" marker-end="url(#arr)"/>
+
+            <g class="node" data-n="obs">
+              <rect x="26" y="32" width="788" height="40"/>
+              <text x="420" y="50" text-anchor="middle" font-size="12.5" font-weight="700">global_nums[B,7] · order[5,6/10] · chef[4,8/29] · station[48,9/26] · loose[64,8/20] + 4 masks</text>
+              <text x="420" y="65" text-anchor="middle" class="sub">Item 已移除 chef_onehot（20维）；Chef 含 prev_J/K/L（自身17维）；工作台/散放保留 JK 标记供 Stage 2 构图</text>
+            </g>
+
+            <g class="node" data-n="emb">
+              <rect x="26" y="118" width="252" height="52"/>
+              <text x="152" y="140" text-anchor="middle" font-size="12.5" font-weight="700">共享嵌入表 obj_emb / station_emb</text>
+              <text x="152" y="157" text-anchor="middle" class="sub">[64, 32] + [64, 16]（padding_idx=0）</text>
+            </g>
+            <g class="node active" data-n="item_enc">
+              <rect x="308" y="118" width="244" height="52"/>
+              <text x="430" y="140" text-anchor="middle" font-size="12.5" font-weight="700">ItemEncoder（单层 + ReLU）</text>
+              <text x="430" y="157" text-anchor="middle" class="sub">16+32+32+12 = 92 → 128（三处复用）</text>
+            </g>
+            <g class="node" data-n="readout">
+              <rect x="576" y="118" width="238" height="52"/>
+              <text x="695" y="140" text-anchor="middle" font-size="12.5" font-weight="700">可学习 Readout Token</text>
+              <text x="695" y="157" text-anchor="middle" class="sub">nn.Parameter [1, 1, 128] → 第 122 行</text>
+            </g>
+
+            <g class="node" data-n="proj_global">
+              <rect x="26" y="194" width="128" height="56"/>
+              <text x="90" y="216" text-anchor="middle" font-size="12" font-weight="700">global_proj</text>
+              <text x="90" y="232" text-anchor="middle" class="sub">7 → 128 → 128</text>
+              <text x="90" y="244" text-anchor="middle" class="sub">[B, 1, 128]</text>
+            </g>
+            <g class="node" data-n="proj_order">
+              <rect x="166" y="194" width="142" height="56"/>
+              <text x="237" y="216" text-anchor="middle" font-size="12" font-weight="700">order_proj</text>
+              <text x="237" y="232" text-anchor="middle" class="sub">32⊕10=42 → 128</text>
+              <text x="237" y="244" text-anchor="middle" class="sub">[B, 5, 128]</text>
+            </g>
+            <g class="node" data-n="proj_chef">
+              <rect x="320" y="194" width="154" height="56"/>
+              <text x="397" y="216" text-anchor="middle" font-size="12" font-weight="700">chef_proj</text>
+              <text x="397" y="232" text-anchor="middle" class="sub">17⊕128=145 → 128</text>
+              <text x="397" y="244" text-anchor="middle" class="sub">[B, 4, 128]</text>
+            </g>
+            <g class="node" data-n="proj_station">
+              <rect x="486" y="194" width="166" height="56"/>
+              <text x="569" y="216" text-anchor="middle" font-size="12" font-weight="700">station_proj</text>
+              <text x="569" y="232" text-anchor="middle" class="sub">16⊕6⊕128=150 → 128</text>
+              <text x="569" y="244" text-anchor="middle" class="sub">[B, 48, 128]（无JK）</text>
+            </g>
+            <g class="node" data-n="proj_loose">
+              <rect x="664" y="194" width="150" height="56"/>
+              <text x="739" y="216" text-anchor="middle" font-size="12" font-weight="700">loose_proj</text>
+              <text x="739" y="232" text-anchor="middle" class="sub">128 → 128 → 128</text>
+              <text x="739" y="244" text-anchor="middle" class="sub">[B, 64, 128]（无JK）</text>
+            </g>
+
+            <g class="node" data-n="assemble">
+              <rect x="26" y="300" width="248" height="54"/>
+              <text x="150" y="322" text-anchor="middle" font-size="12.5" font-weight="700">拼装 X₀ &amp; 补位掩码 pad</text>
+              <text x="150" y="340" text-anchor="middle" class="sub">X₀:[B,123,128] · pad:[B,123] bool</text>
+            </g>
+            <g class="node" data-n="rel_mat">
+              <rect x="294" y="300" width="252" height="54"/>
+              <text x="420" y="322" text-anchor="middle" font-size="12.5" font-weight="700">build_relations(obs) → rel</text>
+              <text x="420" y="340" text-anchor="middle" class="sub">[B, 2, 123, 123] 双向 J/K 邻接</text>
+            </g>
+            <g class="node" data-n="pos_delta">
+              <rect x="566" y="300" width="248" height="54"/>
+              <text x="690" y="322" text-anchor="middle" font-size="12.5" font-weight="700">build_positions(obs) → Δp</text>
+              <text x="690" y="340" text-anchor="middle" class="sub">delta:[B,123,123,2] · both:[B,123,123]</text>
+            </g>
+
+            <g class="node" data-n="backbone_tr">
+              <rect x="110" y="400" width="620" height="56"/>
+              <text x="420" y="423" text-anchor="middle" font-size="13.5" font-weight="700">BiasedTransformer × 4 层 + final_norm</text>
+              <text x="420" y="442" text-anchor="middle" class="sub">每层：Pre-LN → 4头 SDPA(attn_mask = J/K偏置 + 空间偏置 + 补位−∞) + 残差 → Pre-LN → FFN(128→256→128) + 残差</text>
+            </g>
+
+            <g class="node" data-n="head_value">
+              <rect x="26" y="510" width="246" height="68"/>
+              <text x="149" y="534" text-anchor="middle" font-size="12.5" font-weight="700">价值头 value_head（读出）</text>
+              <text x="149" y="552" text-anchor="middle" class="sub">h_readout [B,128] → 128 → 1</text>
+              <text x="149" y="567" text-anchor="middle" class="sub">输出 value [B]（WM 复用做奖励头）</text>
+            </g>
+            <g class="node" data-n="head_policy">
+              <rect x="294" y="510" width="252" height="68"/>
+              <text x="420" y="534" text-anchor="middle" font-size="12.5" font-weight="700">策略头 policy_head（厨师共享）</text>
+              <text x="420" y="552" text-anchor="middle" class="sub">cat(h_chefs, h_readout) [B,n,256] → 15</text>
+              <text x="420" y="567" text-anchor="middle" class="sub">拆为 9(方向) + 2(J) + 2(K) + 2(L)</text>
+            </g>
+            <g class="node" data-n="head_wm">
+              <rect x="568" y="510" width="246" height="68"/>
+              <text x="691" y="534" text-anchor="middle" font-size="12.5" font-weight="700">World Model 动态模型</text>
+              <text x="691" y="552" text-anchor="middle" class="sub">接 h_entities[B,122,128] + (pad,rel,δ,both)</text>
+              <text x="691" y="567" text-anchor="middle" class="sub">拼入 A_t 过 2 层 BiasedTransformer → Ôₜ₊₁</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside class="detail-panel" id="archDetail"></aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: Single Layer Stepper -->
+  <section id="layer-zoom">
+    <div class="sec-head">
+      <h2><span class="sec-num">2</span>单层 <code>BiasedTransformerLayer</code> 逐运算显微镜（10 步实测）</h2>
+      <p class="sec-desc">把第 0 层拆解为 10 个原子步骤，右侧展示真实录像帧在每一步的实际张量形状与数值统计</p>
+    </div>
+    <div class="card">
+      <div class="stepper-grid">
+        <div class="step-list" id="stepList"></div>
+        <div class="step-detail" id="stepDetail"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Real Frame Probe -->
+  <section id="probe">
+    <div class="sec-head">
+      <h2><span class="sec-num">3</span>真实录像帧实时探针（矩阵热图 · 空间偏置图 · 逐层演化）</h2>
+      <p class="sec-desc">所有数据由当前代码在真实录像帧上直接前向算出（随机权重初值 <code>seed=0</code>）</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="probe-bar">
+          <h3 style="margin:0;font-size:15.5px">Token 矩阵热图（123 行 × 128 维，32 组池化展示）</h3>
+          <div style="display:flex;gap:6px">
+            <button class="btn active" id="btnMatX0" type="button">输入 X₀</button>
+            <button class="btn" id="btnMatHf" type="button">4 层后 H_final</button>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="matCanvas" height="420"></canvas>
+        </div>
+        <div class="legend-row">
+          <span><span class="dot" style="background:var(--c-global)"></span>全局(0)</span>
+          <span><span class="dot" style="background:var(--c-order)"></span>订单(1–5)</span>
+          <span><span class="dot" style="background:var(--c-chef)"></span>厨师(6–9)</span>
+          <span><span class="dot" style="background:var(--c-station)"></span>工作台(10–57)</span>
+          <span><span class="dot" style="background:var(--c-loose)"></span>散放(58–121)</span>
+          <span><span class="dot" style="background:var(--c-readout)"></span>读出(122)</span>
+        </div>
+        <div class="hover-info" id="matHover">将鼠标移到热图任意一行，查看该行实体、是否补位以及前 6 维真实数值。</div>
+      </div>
+
+      <div class="card">
+        <div class="probe-bar">
+          <h3 style="margin:0;font-size:15.5px">厨房平面图 + 第 0 层空间偏置 &amp; J/K 关系边</h3>
+          <div style="display:flex;gap:5px" id="headBtns">
+            <button class="btn active" data-h="0" type="button">Head 0</button>
+            <button class="btn" data-h="1" type="button">Head 1</button>
+            <button class="btn" data-h="2" type="button">Head 2</button>
+            <button class="btn" data-h="3" type="button">Head 3</button>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="mapCanvas" height="420"></canvas>
+        </div>
+        <div class="legend-row">
+          <span>色块：第 0 位厨师看该实体的空间偏置 φ(Δp/10)（红正 / 蓝负）</span>
+          <span>连线：该帧真实 J(紫) / K(蓝虚) 关系边</span>
+        </div>
+        <div class="hover-info" id="mapInfo"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+      <h3 style="margin:0 0 8px;font-size:16px">代表性 Token 穿过 4 层主干的真实演化（L2 范数 / 与输入 X₀ 的余弦相似度）</h3>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted)">
+        前 4 层经残差累加，范数逐步增长；最后经 <code>final_norm</code>（LayerNorm）把所有 token 的 L2 范数统一拉回 √128 ≈ 11.31；同时余弦相似度随层数下降，说明实体间通过注意力融合了周边上下文。
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr id="traceHead"></tr></thead>
+          <tbody id="traceBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 4: Complete Layer Table -->
+  <section id="layers-table">
+    <div class="sec-head">
+      <h2><span class="sec-num">4</span>全网逐层输入输出、运算与参数量总表</h2>
+      <p class="sec-desc">精确对应 <code>OC2Net(n_chefs=2)</code> 全部 <code>741,312</code> 个可学习参数（共享主干 <code>689,840</code>）</p>
+    </div>
+    <div class="card">
+      <div class="filter-bar" id="layerFilter">
+        <button class="pill active" data-f="all" type="button">全部层 (741,312)</button>
+        <button class="pill" data-f="front" type="button">前端嵌入与投影 (158,720)</button>
+        <button class="pill" data-f="tr" type="button">4 层 BiasedTransformer (531,120)</button>
+        <button class="pill" data-f="head" type="button">策略头 + 价值头 (51,472)</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>阶段</th>
+              <th>模块路径</th>
+              <th>输入形状</th>
+              <th>输出形状</th>
+              <th>具体运算</th>
+              <th>权重形状</th>
+              <th class="num">参数量</th>
+            </tr>
+          </thead>
+          <tbody id="layerTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5: World Model Interface & PyTorch Note -->
+  <section id="wm-interface">
+    <div class="sec-head">
+      <h2><span class="sec-num">5</span>World Model 复用接口 &amp; 关键实现细节</h2>
+      <p class="sec-desc">为什么 <code>OC2Backbone</code> 返回 <code>BackboneOutput</code>，以及为何用原生 SDPA 替代 <code>nn.TransformerEncoderLayer</code></p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px">World Model 如何直接接在共享主干后面</h3>
+        <pre><code>out = backbone(obs_t)  # OC2Backbone（与 PPO 共享 689,840 参数）
+# out.h_entities : [B, 122, 128]  所有实体表征
+# out.h_readout  : [B, 128]       全局汇总表征
+# out.pad        : [B, 123]       补位掩码
+# out.rel        : [B, 2, 123, 123]  对称 J/K 关系矩阵
+# out.delta/both : [B, 123, 123, 2]  空间相对位移
+
+# World Model 动态模型：
+# 1. 把动作 actions_onehot [B, 4, 12] 投影并加到 out.h_chefs 上
+# 2. 复用同一个 BiasedTransformer(n_layers=2)，直接传 (out.pad, out.rel, out.delta, out.both)
+# 3. 经 schema.py 驱动的解码头输出 Ô_{t+1}、reward、terminated</code></pre>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px">实测排查并修复的 PyTorch 2.15 陷阱</h3>
+        <p style="font-size:13.5px;margin:0 0 8px">
+          常规写法常调用 <code>nn.TransformerEncoderLayer(x, src_mask=bias.flatten(0,1))</code>，但实测在 <code>B=1</code>、<code>eval()</code> + <code>torch.no_grad()</code> 下：PyTorch 的 C++ fast path 对 3D 浮点 <code>src_mask</code> 会产生 <strong>1.33 的静默误差甚至 <code>NaN</code></strong>！
+        </p>
+        <p style="font-size:13.5px;margin:0">
+          因此落地时改写为显式的 <code>BiasedTransformerLayer</code>，直接调用 <code>F.scaled_dot_product_attention(q, k, v, attn_mask=bias)</code> 接收 4D <code>[B, H, L, L]</code> 偏置：
+        </p>
+        <div class="callout" style="margin-top:10px">
+          <span class="badge b-ok">实测验证</span> 与等价标准 Transformer 参数量<strong>完全一致</strong>（689,840），手动逐步公式与 PyTorch 前向最大误差 <code>3.87e-7</code>，<code>grad</code> 与 <code>no_grad()</code> 最大误差 <code>0.0</code>，并已加入单元测试回归保护。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">
+    由仓库真实代码（<code>rl/src/oc2rl/model.py</code> + <code>schema.py</code>）与真实录像前向运行结果生成，完全离线可交互。
+  </div>
+</main>
+
+<script id="probe-data" type="application/json">{"meta":{"episode":"20261203_004207_112_level2","level":"Sushi_1_2_2P","step":910,"nOrders":5,"nChefs":2,"nStations":24,"nLoose":1,"backboneParams":689840,"totalParams":741312},"activeLabels":{"0":"全局（时间 / 倍率 / 下单倒计时）","1":"订单 #0：海苔+熟米饭+切鱼","2":"订单 #1：海苔+熟米饭+切鱼","3":"订单 #2：海苔+熟米饭+切鱼","4":"订单 #3：海苔+熟米饭+切鱼","5":"订单 #4：海苔+熟米饭+切鱼","6":"厨师 #0（手持:锅, 上步JKL=[1, 0, 1]）","7":"厨师 #1（手持:空手, 上步JKL=[0, 0, 0]）","10":"工作台 #0：台面 + 盘子","11":"工作台 #1：台面","12":"工作台 #2：台面","13":"工作台 #3：台面","14":"工作台 #4：垃圾桶","15":"工作台 #5：台面 + 盘子","16":"工作台 #6：灶台 + 锅","17":"工作台 #7：灶台","18":"工作台 #8：灶台","19":"工作台 #9：台面","20":"工作台 #10：台面 + 锅","21":"工作台 #11：米箱","22":"工作台 #12：鱼箱","23":"工作台 #13：海苔箱","24":"工作台 #14：台面","25":"工作台 #15：台面 + 海苔","26":"工作台 #16：砧板","27":"工作台 #17：砧板 + 生鱼","28":"工作台 #18：砧板","29":"工作台 #19：台面 + 盘子","30":"工作台 #20：台面 + 盘子","31":"工作台 #21：回盘口","32":"工作台 #22：出菜口","33":"工作台 #23：台面","58":"散放 #0：灭火器 (eid=2)","122":"读出 Readout Token（可学习汇总）"},"relEdges":[{"type":"J","chef":7,"target":27,"chefLabel":"厨师 #1（手持:空手, 上步JKL=[0, 0, 0]）","targetLabel":"工作台 #17：砧板 + 生鱼"},{"type":"K","chef":7,"target":27,"chefLabel":"厨师 #1（手持:空手, 上步JKL=[0, 0, 0]）","targetLabel":"工作台 #17：砧板 + 生鱼"}],"entities2d":[{"idx":6,"type":"chef","label":"厨师 #0（手持:锅, 上步JKL=[1, 0, 1]）","x":2.67,"z":-1.36,"w":0.7,"l":0.7,"bias":[-0.161,-0.114,0.091,0.089]},{"idx":7,"type":"chef","label":"厨师 #1（手持:空手, 上步JKL=[0, 0, 0]）","x":-2.78,"z":2.17,"w":0.7,"l":0.7,"bias":[-0.27,-0.102,0.127,0.044]},{"idx":10,"type":"station","label":"工作台 #0：台面 + 盘子","x":-6.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.316,-0.176,0.301,-0.103]},{"idx":11,"type":"station","label":"工作台 #1：台面","x":-5.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.301,-0.173,0.292,-0.082]},{"idx":12,"type":"station","label":"工作台 #2：台面","x":-4.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.283,-0.168,0.277,-0.064]},{"idx":13,"type":"station","label":"工作台 #3：台面","x":-3.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.262,-0.161,0.259,-0.047]},{"idx":14,"type":"station","label":"工作台 #4：垃圾桶","x":-2.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.241,-0.155,0.24,-0.03]},{"idx":15,"type":"station","label":"工作台 #5：台面 + 盘子","x":-1.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.222,-0.155,0.224,-0.017]},{"idx":16,"type":"station","label":"工作台 #6：灶台 + 锅","x":0.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.203,-0.152,0.204,0.001]},{"idx":17,"type":"station","label":"工作台 #7：灶台","x":1.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.183,-0.148,0.183,0.02]},{"idx":18,"type":"station","label":"工作台 #8：灶台","x":2.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.158,-0.138,0.163,0.038]},{"idx":19,"type":"station","label":"工作台 #9：台面","x":3.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.133,-0.128,0.143,0.055]},{"idx":20,"type":"station","label":"工作台 #10：台面 + 锅","x":4.0,"z":-4.0,"w":1.0,"l":1.0,"bias":[-0.108,-0.119,0.123,0.073]},{"idx":21,"type":"station","label":"工作台 #11：米箱","x":-2.0,"z":0.0,"w":1.0,"l":1.0,"bias":[-0.261,-0.126,0.162,0.019]},{"idx":22,"type":"station","label":"工作台 #12：鱼箱","x":-1.0,"z":0.0,"w":1.0,"l":1.0,"bias":[-0.241,-0.121,0.14,0.039]},{"idx":23,"type":"station","label":"工作台 #13：海苔箱","x":0.0,"z":0.0,"w":1.0,"l":1.0,"bias":[-0.222,-0.116,0.119,0.058]},{"idx":24,"type":"station","label":"工作台 #14：台面","x":-6.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.276,-0.079,0.145,-0.007]},{"idx":25,"type":"station","label":"工作台 #15：台面 + 海苔","x":-5.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.276,-0.079,0.141,0.023]},{"idx":26,"type":"station","label":"工作台 #16：砧板","x":-4.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.272,-0.082,0.127,0.044]},{"idx":27,"type":"station","label":"工作台 #17：砧板 + 生鱼","x":-3.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.265,-0.085,0.108,0.06]},{"idx":28,"type":"station","label":"工作台 #18：砧板","x":-2.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.254,-0.088,0.088,0.074]},{"idx":29,"type":"station","label":"工作台 #19：台面 + 盘子","x":-1.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.243,-0.09,0.068,0.089]},{"idx":30,"type":"station","label":"工作台 #20：台面 + 盘子","x":0.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.226,-0.087,0.047,0.107]},{"idx":31,"type":"station","label":"工作台 #21：回盘口","x":1.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.203,-0.075,0.027,0.127]},{"idx":32,"type":"station","label":"工作台 #22：出菜口","x":2.5,"z":3.0,"w":2.0,"l":1.0,"bias":[-0.169,-0.061,-0.002,0.152]},{"idx":33,"type":"station","label":"工作台 #23：台面","x":4.0,"z":3.0,"w":1.0,"l":1.0,"bias":[-0.146,-0.05,-0.024,0.165]},{"idx":58,"type":"loose","label":"散放 #0：灭火器 (eid=2)","x":-3.73,"z":-0.29,"w":0.45,"l":0.45,"bias":[-0.293,-0.136,0.204,-0.018]}],"stageNames":["输入 X₀","Layer 0","Layer 1","Layer 2","Layer 3","Final LN"],"tokenTrace":[{"idx":0,"label":"全局（时间 / 倍率 / 下单倒计时）","norms":[1.43,3.91,5.93,6.42,7.01,11.31],"cos":[1.0,0.359,0.342,0.32,0.27,0.264]},{"idx":1,"label":"订单 #0：海苔+熟米饭+切鱼","norms":[3.22,5.15,7.15,7.51,8.36,11.31],"cos":[1.0,0.615,0.469,0.392,0.38,0.378]},{"idx":6,"label":"厨师 #0（手持:锅, 上步JKL=[1, 0, 1]）","norms":[1.69,4.22,6.23,6.66,7.25,11.31],"cos":[1.0,0.363,0.385,0.304,0.335,0.337]},{"idx":27,"label":"工作台 #17：砧板 + 生鱼","norms":[1.5,3.66,5.64,6.13,6.82,11.31],"cos":[1.0,0.176,0.132,0.107,0.024,0.01]},{"idx":58,"label":"散放 #0：灭火器 (eid=2)","norms":[1.05,3.92,5.99,6.55,7.43,11.31],"cos":[1.0,0.16,0.175,0.175,0.224,0.224]},{"idx":122,"label":"读出 Readout Token（可学习汇总）","norms":[0.22,3.84,5.73,6.31,7.13,11.31],"cos":[1.0,0.271,0.176,0.27,0.16,0.161]}],"atomicSteps":[{"id":0,"title":"层输入 xₗ","op":"上一层输出（第 0 层为拼装后的 123 个 token）","stats":{"shape":[1,123,128],"min":-0.765,"max":0.918,"mean":0.001,"std":0.101,"sample":[-0.056,0.066,0.074,-0.071,0.187,0.082]}},{"id":1,"title":"Pre-LayerNorm (norm1)","op":"对每个 token 的 128 维独立归一化，稳定深层训练","stats":{"shape":[1,123,128],"min":-2.9,"max":3.91,"mean":-0.0,"std":0.999,"sample":[-0.593,0.384,0.451,-0.709,1.356,0.511]}},{"id":2,"title":"Q / K / V 线性投影并分 4 头","op":"Linear(128→384) 拆为 Q, K, V，reshape 为 [B, 4头, 123, 32]","stats":{"shape":[1,4,123,32],"min":-2.106,"max":1.747,"mean":0.05,"std":0.569,"sample":[-0.318,-0.264,0.367,-0.363,0.165,-0.138]}},{"id":3,"title":"缩放点积 Q·Kᵀ / √32","op":"每个头计算 123×123 内容相似度分数","stats":{"shape":[1,4,123,123],"min":-1.357,"max":1.157,"mean":0.101,"std":0.275,"sample":[-0.473,0.438,0.431,0.393,0.403,0.472]}},{"id":4,"title":"偏置 ①：J/K 关系偏置","op":"einsum('brij,rh->bhij', rel, rel_bias[l])（初值全 0，训练后学会正/负加权）","stats":{"shape":[1,4,123,123],"min":0.0,"max":0.0,"mean":0.0,"std":0.0,"sample":[0.0,0.0,0.0,0.0,0.0,0.0]}},{"id":5,"title":"偏置 ②：空间相对位置偏置","op":"MLP(2→32→ReLU→4)((pⱼ−pᵢ)/10) × both[i,j]，平移不变","stats":{"shape":[1,4,123,123],"min":-0.332,"max":0.374,"mean":-0.001,"std":0.03,"sample":[-0.0,-0.0,-0.0,-0.0,-0.0,-0.0]}},{"id":6,"title":"偏置 ③：补位掩码 (−∞)","op":"pad[j]=True 的列置 −∞，Softmax 后权重严格为 0","stats":{"shape":[16728],"min":-1.605,"max":1.217,"mean":0.058,"std":0.333,"sample":[-0.473,0.438,0.431,0.393,0.403,0.472]}},{"id":7,"title":"Softmax 加权求和 + OutProj + 残差","op":"attn_out = W_O(concat(Softmax(score) @ V))，x_mid = xₗ + attn_out","stats":{"shape":[1,123,128],"min":-1.003,"max":1.009,"mean":-0.021,"std":0.215,"sample":[0.082,0.073,-0.067,-0.225,0.358,0.238]}},{"id":8,"title":"Pre-LN (norm2) + FFN 升维/激活","op":"ReLU(Linear(128→256)(LN(x_mid)))，逐 token 非线性变换","stats":{"shape":[1,123,256],"min":0.0,"max":2.111,"mean":0.256,"std":0.367,"sample":[0.0,0.0,0.013,0.0,0.224,0.0]}},{"id":9,"title":"FFN 降维 + 残差输出 xₗ₊₁","op":"xₗ₊₁ = x_mid + Linear(256→128)(ffn_h)，送入下一层（4 层后接 final_norm）","stats":{"shape":[1,123,128],"min":-1.279,"max":1.281,"mean":-0.025,"std":0.347,"sample":[0.379,-0.152,-0.233,-0.193,-0.064,-0.241]}}],"headStats":{"logits":{"shape":[1,2,15],"min":-0.521,"max":0.842,"mean":0.018,"std":0.268,"sample":[-0.494,0.102,0.133,-0.169,-0.047,-0.179]},"value":{"shape":[1],"min":-0.035,"max":-0.035,"mean":-0.035,"std":0.0,"sample":[-0.035]}},"matX0":{"max":0.92,"active":{"0":["PQPPPPQPPPPPOPQPQOQPQRRQPQPPOQPP",1.43,[-0.06,0.07,0.07,-0.07,0.19,0.08]],"1":["QLSPOILQORPQPOPPLQRQOPNNVOPNQQPL",3.22,[0.04,-0.14,-0.33,0.56,-0.1,-0.21]],"2":["PLSQOIMQOSQQQOPQLQQQOQNNVOPOQPPM",3.22,[0.01,-0.18,-0.32,0.56,-0.11,-0.19]],"3":["PMSPOIMQOSQRPNQPKRQQOPNOVOQOQQOM",3.12,[0.01,-0.17,-0.29,0.54,-0.08,-0.19]],"4":["PMSQPIMQOSQRQNQPLRQRPPONVOPOQQPN",3.17,[-0.03,-0.16,-0.37,0.58,-0.14,-0.15]],"5":["PLRPOIMPNSQQPNQQLRQPOPONUOPNPQOM",3.12,[-0.04,-0.11,-0.31,0.55,-0.1,-0.2]],"6":["RPQNPOOQRNNRPOQORPOQPNOQSPPQQONR",1.69,[0.43,0.25,0.13,-0.24,-0.19,0.18]],"7":["QQNORPOMPPNPOOPQQPOQOOPMQPPPOQNQ",1.73,[-0.06,0.03,0.13,0.16,0.17,0.22]],"10":["QRNQPPNPQQRROMPPQQROQRQSTMOQPORO",2.36,[0.05,-0.1,0.05,0.24,0.5,0.04]],"11":["QSOQPPNPRQRRNNQOQQRPQQPRSMPQPPRP",1.93,[0.1,-0.12,0.03,0.27,0.53,0.1]],"12":["QROQPPNPRQRRNNQOQQRPQPPRSNPQPPRO",1.8,[0.08,-0.11,0.03,0.24,0.49,0.1]],"13":["QROQPPNPRQRRNNQPQQRPQPPRSNPQPPQO",1.69,[0.07,-0.1,0.02,0.22,0.45,0.1]],"14":["PRORNPOQQRQRONQPQPRPOPORSNPQQQQP",1.6,[0.06,-0.17,-0.08,0.19,0.36,-0.01]],"15":["QROQPQNPQRRRONQPRPROPQRSSNPPPQQP",1.81,[0.01,-0.02,0.02,0.22,0.33,0.06]],"16":["QSOQOPNPRQPQNLQOPQRPOPPRQMOPQOPM",1.92,[-0.11,-0.08,0.04,0.36,0.24,0.15]],"17":["QROROPNQRQPQOMQQPQRPOPPRQMPPQOQO",1.66,[-0.02,-0.13,0.03,0.28,0.26,0.09]],"18":["QROROPNQRRPQOMQQQPRPPPPRQMPPQOPO",1.66,[-0.02,-0.13,0.04,0.26,0.26,0.09]],"19":["PQPQNQNPQQQRNNQPRPQPQPQRQNPQQQQO",1.63,[0.03,-0.04,-0.01,0.1,0.22,0.06]],"20":["PQPROPNOQQQQONRORPQPPPPRRNPPPQQO",1.72,[-0.04,-0.07,-0.01,0.03,0.18,0.02]],"21":["PQOQOQOPPRPPONPOPPPQPPOOPOOPPOPO",1.23,[-0.04,-0.07,0.03,0.07,0.2,0.07]],"22":["OPORPQOPPRPPOOPOQPPPPPPQQOPPPPPP",0.9,[-0.03,-0.12,-0.03,0.04,0.12,-0.09]],"23":["PQPQPPOPPRPQOOROPQOPPPOPQOPPPOQP",1.12,[-0.07,-0.09,0.05,0.03,0.12,0.1]],"24":["OQNRPROPPQQPNPPNQQOPQQOPQOPOQNPQ",1.74,[-0.08,-0.18,-0.03,-0.02,0.41,-0.04]],"25":["NRNRQRPPQRPQOQQNQQOOPQPPRONPRNPQ",1.87,[-0.15,-0.13,0.02,-0.12,0.44,0.03]],"26":["PQNRPQNPPQPPOOQNOPOQPPNOQPOOQNPP",1.41,[-0.04,-0.19,-0.03,0.15,0.26,-0.03]],"27":["PQNROQNPPQPQPOPNOPOPPPOPPPMOQMPP",1.5,[-0.07,-0.16,-0.03,0.14,0.26,0.07]],"28":["PQNRPQOPPQOPOOQNOPOQPOOPQPNOQNPP",1.25,[-0.04,-0.17,-0.04,0.15,0.25,0.02]],"29":["ORORORPPQRQRNPQOQPOOPPQPROOOQPOQ",1.52,[-0.2,0.03,-0.02,0.03,0.36,0.13]],"30":["PRORORPPQRQRNPQOQPOOPPQPROOOQPOQ",1.55,[-0.2,0.05,-0.01,0.05,0.35,0.16]],"31":["NQOROQQPPRPPNPROQQOPOOPQPNOORNPP",1.38,[-0.12,-0.17,-0.06,-0.02,0.21,-0.0]],"32":["PRPQOQPPPRPQOOPORPOPOPQPOOOPQOOP",1.23,[-0.09,-0.0,0.03,0.1,0.3,0.12]],"33":["PRPQNRPOQRQSONPOQPOPPPQQPOOPPQOP",1.52,[-0.08,0.02,-0.0,0.01,0.3,0.22]],"58":["POPOPPPQQPPPQPQQOPOPOQPQOPPPOOPO",1.05,[0.01,-0.13,-0.09,0.17,-0.1,-0.08]],"122":["PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",0.22,[0.02,0.04,-0.01,0.01,0.01,-0.02]]}},"matHf":{"max":2.86,"active":{"0":["LPOLTOTQTQRSPOMQROKSNTOQRJONMTLR",11.32,[-0.13,0.44,-1.76,-1.24,0.14,-0.28]],"1":["ONQJQJQRRSSSTOMQOQQRNTONTKPNNVKP",11.31,[0.74,0.95,-2.14,-0.34,-0.61,-0.35]],"2":["ONQKQJRRSSSSTOMQOQQRNTONSKPONVKP",11.31,[0.67,0.92,-2.01,-0.25,-0.56,-0.37]],"3":["ONPJPJRRSSSTTOMQOQQRNSONSKPONUKP",11.31,[0.7,0.85,-1.93,-0.21,-0.65,-0.41]],"4":["ONQJQJQRSSSTTOMQOQQRNTONTKPONUKP",11.32,[0.66,0.88,-2.09,-0.28,-0.72,-0.34]],"5":["ONQJQKRRRSSTTOMQOQQRNSONSKPONVKP",11.32,[0.6,0.91,-1.99,-0.23,-0.67,-0.34]],"6":["NPQISNTRTNRVSOLOROLSOROPSJNNNTLS",11.31,[0.82,0.64,-1.34,-1.35,-0.72,-0.03]],"7":["NQNKTNSPTORTTPMRSNKQORNPTJPNLUKS",11.31,[-0.4,0.66,-1.03,-0.86,-0.31,0.54]],"10":["NRMLSMRQTPSTQNMQSNLPMTORUIQOORLQ",11.31,[-0.18,0.47,-1.03,-0.69,0.95,0.44]],"11":["NRMLSMSQUPSSRNMQTNLPNSORTIQOOSLQ",11.31,[-0.27,0.71,-1.29,-0.55,0.8,0.48]],"12":["NQMLSMSQUPSSRNMQTNLPNSORTIQOOSLQ",11.31,[-0.27,0.64,-1.38,-0.62,0.71,0.49]],"13":["NQNLSMSQUPSSROMQTNLPNSORTIQONSLQ",11.31,[-0.27,0.57,-1.47,-0.67,0.58,0.49]],"14":["MQNLQLSQUQRSRNMQTOLQNTOQSHQPOSLQ",11.31,[-0.21,0.41,-1.74,-0.7,0.16,0.27]],"15":["MQNMSMSPTPRSRNMQTMLPNSORTIQOOSLR",11.32,[-0.26,0.3,-1.34,-0.78,0.13,0.29]],"16":["NRNLRMRQVQSTQNMQTOLPNTOPSIQOOSKQ",11.31,[-0.25,0.63,-1.16,-0.39,0.18,0.82]],"17":["NQNLRMSRUPRUQNMRSOLPNTPPSIQOOSKQ",11.31,[-0.15,0.28,-1.48,-0.39,0.01,0.53]],"18":["NQNLRMSQUPRUQNMRSNLPNTPPSIQOOSLQ",11.31,[-0.14,0.2,-1.51,-0.45,-0.05,0.46]],"19":["MQOLRMSQTPRTRNNQSMLPNSOQSJQPNSLR",11.31,[-0.09,0.33,-1.65,-0.71,-0.23,0.19]],"20":["MPNLQLSPTQRTROOQTMLQNRORTIQPPSKR",11.31,[-0.07,0.38,-1.28,-0.96,-0.38,-0.03]],"21":["NQOKSNSRTQSTROLQSNKQNTPPRJPPNSLQ",11.31,[-0.05,0.52,-1.31,-0.87,0.07,0.41]],"22":["LPOMTMTQTQRSROMQTNKRMRPQRJPONTLR",11.31,[-0.15,0.17,-1.84,-1.26,-0.4,-0.08]],"23":["KPOLSMTRTQRTRONPRPKRNSOQSIPOMSLR",11.31,[-0.18,0.1,-1.89,-1.51,-0.52,0.18]],"24":["LQLMUMSOTQRRSPNQSMJQNSORTKQPORLQ",11.31,[-0.23,0.03,-1.67,-1.43,0.78,-0.23]],"25":["KQMMUMTOUQQSSONRSMJPNSOQTKPPORLQ",11.31,[-0.39,-0.15,-1.66,-1.36,0.69,-0.07]],"26":["MQMLTMSQTQRSRPMQSMKRMTOQTKOPPSKP",11.31,[0.13,0.26,-1.42,-0.94,0.75,-0.09]],"27":["MQNKSNSQUQRUSPLQSMKQNTPPSLOOORKQ",11.31,[-0.07,0.31,-1.56,-1.02,0.62,0.32]],"28":["MQMLSMSQTPRSSPMQRMKRMTOQTKOPOSKQ",11.31,[0.16,0.16,-1.51,-0.92,0.5,-0.0]],"29":["KQNNSNUQUQRSRONQRNJPNSOQTLPONSLQ",11.31,[-0.5,-0.08,-1.9,-1.6,0.62,0.23]],"30":["KQNNRNUQUQRSRONPRNKPNSOQTLPONRKR",11.31,[-0.49,-0.02,-1.99,-1.58,0.58,0.27]],"31":["JQNNRMUQTQRTRONRSNKRMROSRJQONSLQ",11.31,[-0.51,-0.23,-1.9,-1.6,0.1,-0.29]],"32":["LROLSMUQTPSTSOLQRNJQNSPRRJPONRKQ",11.31,[-0.05,-0.04,-1.6,-1.06,0.24,-0.05]],"33":["KROMQOURUQRTRNNPQOKQNTOQRKPNMRKR",11.32,[-0.16,0.04,-2.04,-1.5,0.19,0.52]],"58":["LQNLSMVQTQQTSPMPRNLQMTOQRKONMTMR",11.31,[0.16,0.05,-1.83,-1.31,-0.44,-0.06]],"122":["MPOLSMUPTPRTSPLPROLQNSOQQKPONTKS",11.31,[0.05,0.48,-1.69,-1.2,-0.5,-0.21]]}}}</script>
+<script>
+const P = JSON.parse(document.getElementById("probe-data").textContent);
+
+document.getElementById("metaEp").textContent = P.meta.episode;
+document.getElementById("metaLvl").textContent = P.meta.level;
+document.getElementById("metaStep").textContent = P.meta.step;
+
+function rowTypeLabel(idx) {
+  if (idx === 0) return "全局";
+  if (idx < 6) return `订单 #${idx - 1}（补位）`;
+  if (idx < 10) return `厨师 #${idx - 6}（补位）`;
+  if (idx < 58) return `工作台 #${idx - 10}（补位）`;
+  if (idx < 122) return `散放 #${idx - 58}（补位）`;
+  return "读出 Readout";
+}
+
+// ======================== 1. Architecture Node Details ========================
+const ARCH_NODES = {
+  obs: {
+    tag: "Stage 0 · 输入契约（schema.py）",
+    title: "13 个观测张量（共 3,707 维）",
+    inp: "OC2Env / recording.episode_arrays() → to_tensors(obs)",
+    out: "global_nums [B,7], order/chef/station/loose 的 codes (int64) / nums (float32) / mask (float32)",
+    params: "0（纯输入）",
+    code: "codes = t.long().clamp_(0, 63)\nnums  = t.float()",
+    notes: [
+      "Item 已移除 4 维 chef_onehot（现为 20 维 = 8 codes + 12 nums），彻底消除厨师编号泄露。",
+      "Chef 自身含 17 维数值（原 14 维 + 上一步按键 prev_J/K/L 3 维）。",
+      "工作台/散放行仍携带 j_target_flags / k_target_flags，供 Stage 2 构造关系矩阵，但不拼入 token。"
+    ]
+  },
+  emb: {
+    tag: "Stage 1 · 共享嵌入表",
+    title: "obj_emb (64×32) & station_emb (64×16)",
+    inp: "整数编码 [..., ] ∈ [0, 63]",
+    out: "obj_emb → [..., 32]；station_emb → [..., 16]",
+    params: "2,048 + 1,024 = 3,072",
+    code: "self.obj_emb     = nn.Embedding(64, 32, padding_idx=0)\nself.station_emb = nn.Embedding(64, 16, padding_idx=0)",
+    notes: [
+      "padding_idx=0 使编码 0（空/补位）永远映射为全 0 向量且不更新梯度。",
+      "物体表开 32 维是因为物体 1–6 / 订单需求 1–6 嵌入求和；22 种物体在 16 维必然线性相关发生碰撞，32 维可线性无关。"
+    ]
+  },
+  item_enc: {
+    tag: "Stage 1 · ItemEncoder（三处共享权重）",
+    title: "ItemEncoder：20 维物品 → 92 维 → 128 维",
+    inp: "item_codes [B, N, 8] (station 1 + container 1 + contents 6) & item_nums [B, N, 12]",
+    out: "item_feat [B, N, 128]（≥ 0，经 ReLU）",
+    params: "92 × 128 + 128 = 11,904（不含共享嵌入表）",
+    code: "x = cat([\n  station_emb(codes[..., 0]),           # 16\n  obj_emb(codes[..., 1]),               # 32\n  obj_emb(codes[..., 2:8]).sum(dim=-2), # 32 (多重集合求和)\n  nums,                                 # 12\n], dim=-1)                              # -> 92\nreturn F.relu(self.linear(x))           # -> 128",
+    notes: [
+      "只用单层 Linear + ReLU：因为输出立刻进入厨师/工作台/散放 MLP 的第一层 Linear，多加一层无激活的 Linear 是等价冗余。",
+      "厨师手持、工作台面上、地上散放三处物品严格共享同一套权重。"
+    ]
+  },
+  readout: {
+    tag: "Stage 1 · 全局读出槽",
+    title: "可学习 Readout Token（第 122 行）",
+    inp: "无输入特征（按 batch 维广播 expand(B, 1, 128)）",
+    out: "readout [B, 1, 128]",
+    params: "128",
+    code: "self.readout = nn.Parameter(torch.randn(1, 1, 128) * 0.02)\nreadout = self.readout.expand(B, 1, -1)",
+    notes: [
+      "职责分离：第 0 行全局 token 专注承载回合时间、倍率、下一单倒计时；第 122 行 readout 专职在 4 层注意力中汇总全局信息。",
+      "没有空间坐标、没有 J/K 边，永远不被补位掩码挡住。"
+    ]
+  },
+  proj_global: {
+    tag: "Stage 1 · 实体投影",
+    title: "global_proj（第 0 行）",
+    inp: "global_nums [B, 7]（回合剩余 T(3) + 倍率(1) + 下一单 T(3)）",
+    out: "g [B, 1, 128]",
+    params: "(7×128+128) + (128×128+128) = 17,536",
+    code: "mlp([7, 128, 128])  # Linear → ReLU → Linear",
+    notes: ["末层 Linear 不加激活，允许 token 取负值；其末层偏置 b₂ 天然充当类型标识（无需 type_emb）。"]
+  },
+  proj_order: {
+    tag: "Stage 1 · 实体投影",
+    title: "order_proj（第 1–5 行）",
+    inp: "sum(obj_emb(order_codes)) [B,5,32] ⊕ order_nums [B,5,10] → [B,5,42]",
+    out: "orders [B, 5, 128]",
+    params: "(42×128+128) + (128×128+128) = 22,016",
+    code: "x = cat([obj_emb(order_codes).sum(-2), order_nums], -1)\norders = mlp([42, 128, 128])(x)",
+    notes: ["订单顺序有语义（第 0 单是连击目标），已在 order_nums 的 5 维 slot_onehot 中显式编码。"]
+  },
+  proj_chef: {
+    tag: "Stage 1 · 实体投影（厨师对称）",
+    title: "chef_proj（第 6–9 行）",
+    inp: "chef_own_nums [B,4,17]（含 prev_J/K/L）⊕ held_item [B,4,128] → [B,4,145]",
+    out: "chefs [B, 4, 128]",
+    params: "(145×128+128) + (128×128+128) = 35,200",
+    code: "x = cat([chef_nums[..., :17], held_item], -1)\nchefs = mlp([145, 128, 128])(x)  # 不加 chef_slot_emb！",
+    notes: [
+      "不加 chef_slot_emb：交换厨师 0 和厨师 1 时，两行 token 精确互换，实现严格置换等变。",
+      "含上一步按键 prev_J/K/L（3 维），使单步转移能够区分按键上升/下降沿。"
+    ]
+  },
+  proj_station: {
+    tag: "Stage 1 · 实体投影（无 JK 标记）",
+    title: "station_proj（第 10–57 行）",
+    inp: "station_emb(kind)[16] ⊕ 自身6维(pos,size,on_fire,fire_str) ⊕ on_top[128] → [B,48,150]",
+    out: "stations [B, 48, 128]",
+    params: "(150×128+128) + (128×128+128) = 35,840",
+    code: "st_own = station_nums[..., (0,1,2,3,4,5)]  # 排除 JK 标记\nx = cat([station_emb(kind), st_own, on_top], -1)\nstations = mlp([150, 128, 128])(x)",
+    notes: ["排除 8 维 JK 目标标记后，工作台 token 本身完全不含厨师编号，支持任意行重排与厨师对称。"]
+  },
+  proj_loose: {
+    tag: "Stage 1 · 实体投影（无 JK 标记）",
+    title: "loose_proj（第 58–121 行）",
+    inp: "on_floor_item [B, 64, 128]（排除 JK 标记）",
+    out: "loose [B, 64, 128]",
+    params: "(128×128+128) + (128×128+128) = 33,024",
+    code: "loose = mlp([128, 128, 128])(on_floor_item)",
+    notes: ["补位行输入全 0，经偏置后仍有非零值，由补位掩码 pad 在注意力中彻底屏蔽。"]
+  },
+  assemble: {
+    tag: "Stage 2 · 拼装与掩码",
+    title: "tokens(obs) → X₀ & pad",
+    inp: "6 组 token + 4 组实体掩码",
+    out: "X₀ [B, 123, 128] & pad [B, 123] bool（True = 补位）",
+    params: "0",
+    code: "x = cat([g, orders, chefs, stations, loose, readout], dim=1)\nvalid = cat([1, order_mask, chef_mask, station_mask, loose_mask, 1], dim=1)\npad = valid < 0.5",
+    notes: ["第 0 行（全局）与第 122 行（读出）的 pad 永远为 False，保证任何 query 行的 softmax 都不会全为 -inf。"]
+  },
+  rel_mat: {
+    tag: "Stage 2 · 图结构偏置输入",
+    title: "build_relations(obs) → 对称 J/K 关系矩阵",
+    inp: "station/loose 的 j_target_flags、k_target_flags + 实体掩码",
+    out: "rel [B, 2, 123, 123]（通道 0=J，通道 1=K，对称 0/1）",
+    params: "0（每层学习 2×4 标量 rel_bias，共 32 参数）",
+    code: "rel[:, 0, st, chef] = st_j * valid\nrel[:, 0, chef, st] = st_j.T * valid  # 双向对称\n# 同理填充 st_k、lo_j、lo_k",
+    notes: ["先乘有效掩码过滤补位行随机值，确保补位噪声绝不污染关系矩阵。"]
+  },
+  pos_delta: {
+    tag: "Stage 2 · 几何偏置输入",
+    title: "build_positions(obs) → 相对位移矩阵 Δp",
+    inp: "厨师 pos、工作台 pos、散放 item.pos + 有效掩码",
+    out: "delta [B, 123, 123, 2]（(pⱼ−pᵢ)/10）& both [B, 123, 123] bool",
+    params: "0（每层独立空间 MLP 2→32→4，4 层共 912 参数）",
+    code: "pos = pos * has[..., None]  # 清零补位坐标\ndelta = (pos[:, None] - pos[:, :, None]) / 10.0\nboth  = has[:, :, None] & has[:, None, :]",
+    notes: ["只使用相对位移 pⱼ−pᵢ，对全局平移完全不变；急流 2-1 木筏漂移时木筏内部台面间偏置保持恒定。"]
+  },
+  backbone_tr: {
+    tag: "Stage 3 · 4 层偏置 Transformer",
+    title: "BiasedTransformer × 4 层 + final_norm",
+    inp: "X₀ [B, 123, 128] + (pad, rel, delta, both)",
+    out: "h [B, 123, 128]（经 final_norm）",
+    params: "4×132,480 + 256 + 32 + 912 = 531,120",
+    code: "for l, layer in enumerate(self.layers):\n  bias = einsum('brij,rh->bhij', rel, rel_bias[l])\n  bias = bias + (spatial[l](delta) * both_f).permute(0,3,1,2)\n  bias = bias.masked_fill(pad[:, None, None, :], -inf)\n  x = layer(x, bias)   # Pre-LN + 4头 SDPA + FFN(256)\nreturn self.final_norm(x)",
+    notes: ["详见下方第 2 节「单层显微镜」，已把第 0 层展开成 10 个原子操作并附带真实统计值。"]
+  },
+  head_value: {
+    tag: "Stage 4 · OC2Net 价值头",
+    title: "value_head（读出 token 汇总）",
+    inp: "h_readout = h[:, 122] → [B, 128]",
+    out: "value [B]（当前状态价值估计）",
+    params: "(128×128+128) + (128×1+1) = 16,641",
+    code: "value = mlp([128, 128, 1])(out.h_readout).squeeze(-1)",
+    notes: ["交换两位厨师、打乱工作台/散放顺序，h_readout 和 value 严格不变。"]
+  },
+  head_policy: {
+    tag: "Stage 4 · OC2Net 共享策略头",
+    title: "policy_head（所有厨师共享权重）",
+    inp: "cat(h_chefs[:, :n], h_readout.expand) → [B, n_chefs, 256]",
+    out: "logits [B, n_chefs, 15] → 拆分为 (9, 2, 2, 2) 四个分类分布",
+    params: "(256×128+128) + (128×15+15) = 34,831",
+    code: "inp = cat([h_chefs, h_readout.unsqueeze(1).expand_as(h_chefs)], -1)\nlogits = mlp([256, 128, 15])(inp)\ndists = [Categorical(logits=h) for h in logits.split((9,2,2,2), -1)]",
+    notes: ["每位厨师用完全相同的权重计算动作 logits，交换两位厨师时动作输出严格互换。"]
+  },
+  head_wm: {
+    tag: "Stage 4 · 下游扩展",
+    title: "World Model 动态模型（下一步搭建）",
+    inp: "out.h_entities [B,122,128], out.h_readout [B,128], actions_onehot [B,4,12] + 复用 (pad, rel, delta, both)",
+    out: "下一帧预测 Ô_{t+1}（Schema 驱动残差/BCE/CE）+ 奖励 r̂ + 终止 d̂",
+    params: "待下一步构建（与主干共享全部 689,840 参数）",
+    code: "# 复用同一套 BiasedTransformer(n_layers=2)\n# 动作投影加到厨师 token，无需重算 rel 和 delta",
+    notes: ["用离线录像训好的 OC2Backbone 可直接加载进 OC2Net，实现表征预训练迁移。"]
+  }
+};
+
+function showArch(key) {
+  const d = ARCH_NODES[key];
+  if (!d) return;
+  document.querySelectorAll(".node").forEach(el => el.classList.toggle("active", el.dataset.n === key));
+  document.getElementById("archDetail").innerHTML = `
+    <span class="tag">${d.tag}</span>
+    <h3>${d.title}</h3>
+    <div class="io-box">
+      <div class="io-item"><div class="k">输入 Tensor</div><div class="v mono">${d.inp}</div></div>
+      <div class="io-item"><div class="k">输出 Tensor</div><div class="v mono">${d.out}</div></div>
+      <div class="io-item"><div class="k">参数量</div><div class="v mono">${d.params}</div></div>
+    </div>
+    <pre><code>${d.code.replace(/</g, "&lt;")}</code></pre>
+    <ul class="kv-list">${d.notes.map(x => `<li>${x}</li>`).join("")}</ul>
+  `;
+}
+document.querySelectorAll(".node").forEach(el => el.addEventListener("click", () => showArch(el.dataset.n)));
+showArch("item_enc");
+
+// ======================== 2. Single-Layer Stepper ========================
+const STEP_CODE = [
+  "x = x0  # [B, 123, 128]，第 0 层为拼装后的 token 矩阵",
+  "h = self.norm1(x)  # Pre-LN：每个 token 独立减均值除标准差再仿射变换",
+  "q, k, v = self.qkv(h).chunk(3, dim=-1)\nq, k, v = [t.view(B, 123, 4, 32).transpose(1, 2) for t in (q, k, v)]",
+  "dots = (q @ k.transpose(-2, -1)) / math.sqrt(32)  # [B, 4, 123, 123]",
+  "rel_b = torch.einsum('brij,rh->bhij', rel, self.rel_bias[0])  # 初值为 0",
+  "sp_b = (self.spatial[0](delta) * both[..., None]).permute(0, 3, 1, 2)",
+  "bias = (rel_b + sp_b).masked_fill(pad[:, None, None, :], float('-inf'))\nscores = dots + bias  # 有效格的统计值见上方",
+  "attn = F.scaled_dot_product_attention(q, k, v, attn_mask=bias)\nattn = attn.transpose(1, 2).contiguous().view(B, 123, 128)\nx_mid = x + self.out_proj(attn)",
+  "ffn_h = F.relu(self.linear1(self.norm2(x_mid)))  # [B, 123, 256]（稀疏非负）",
+  "x_next = x_mid + self.linear2(ffn_h)  # [B, 123, 128]（4 层后接 final_norm）"
+];
+
+let curStep = 0;
+function renderStepper() {
+  const list = document.getElementById("stepList");
+  list.innerHTML = P.atomicSteps.map((s, i) => `
+    <button class="step-btn ${i === curStep ? "active" : ""}" data-s="${i}" type="button">
+      <span class="step-idx">${i + 1}</span>
+      <span class="step-meta">
+        <div class="step-title">${s.title}</div>
+        <div class="step-shape mono">shape ${JSON.stringify(s.stats.shape)}</div>
+      </span>
+    </button>
+  `).join("");
+  list.querySelectorAll(".step-btn").forEach(btn => {
+    btn.addEventListener("click", () => { curStep = Number(btn.dataset.s); renderStepper(); });
+  });
+
+  const s = P.atomicSteps[curStep];
+  const st = s.stats;
+  document.getElementById("stepDetail").innerHTML = `
+    <div class="step-nav">
+      <button class="btn" id="prevStepBtn" type="button">← 上一步</button>
+      <button class="btn" id="nextStepBtn" type="button">下一步 →</button>
+      <span style="margin-left:auto;font-size:12.5px;color:var(--text-muted)">第 ${curStep + 1} / ${P.atomicSteps.length} 步</span>
+    </div>
+    <h3 style="margin:0 0 6px">${s.title}</h3>
+    <p style="margin:0 0 10px;font-size:13.5px;color:var(--text-muted)">${s.op}</p>
+    <div class="stat-row">
+      <div class="stat-card"><div class="k">张量形状</div><div class="v mono">${JSON.stringify(st.shape)}</div></div>
+      <div class="stat-card"><div class="k">最小值 min</div><div class="v mono">${st.min}</div></div>
+      <div class="stat-card"><div class="k">最大值 max</div><div class="v mono">${st.max}</div></div>
+      <div class="stat-card"><div class="k">均值 mean</div><div class="v mono">${st.mean}</div></div>
+      <div class="stat-card"><div class="k">标准差 std</div><div class="v mono">${st.std}</div></div>
+    </div>
+    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px">
+      真实前 6 个元素切片：<code class="mono">[${st.sample.join(", ")}]</code>
+    </div>
+    <pre><code>${STEP_CODE[curStep].replace(/</g, "&lt;")}</code></pre>
+  `;
+  document.getElementById("prevStepBtn").onclick = () => { curStep = (curStep - 1 + P.atomicSteps.length) % P.atomicSteps.length; renderStepper(); };
+  document.getElementById("nextStepBtn").onclick = () => { curStep = (curStep + 1) % P.atomicSteps.length; renderStepper(); };
+}
+renderStepper();
+
+// ======================== 3. Real Frame Probe Visuals ========================
+function rowColor(idx) {
+  const cs = getComputedStyle(document.documentElement);
+  if (idx === 0) return cs.getPropertyValue("--c-global").trim();
+  if (idx < 6) return cs.getPropertyValue("--c-order").trim();
+  if (idx < 10) return cs.getPropertyValue("--c-chef").trim();
+  if (idx < 58) return cs.getPropertyValue("--c-station").trim();
+  if (idx < 122) return cs.getPropertyValue("--c-loose").trim();
+  return cs.getPropertyValue("--c-readout").trim();
+}
+
+function divColor(t) {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  t = Math.max(-1, Math.min(1, t));
+  if (t >= 0) {
+    const r = dark ? 21 + t * 227 : 255 - t * 35;
+    const g = dark ? 28 + t * 62  : 255 - t * 217;
+    const b = dark ? 40 + t * 50  : 255 - t * 217;
+    return `rgb(${r|0},${g|0},${b|0})`;
+  } else {
+    const u = -t;
+    const r = dark ? 21 + u * 60  : 255 - u * 218;
+    const g = dark ? 28 + u * 120 : 255 - u * 156;
+    const b = dark ? 40 + u * 210 : 255 - u * 20;
+    return `rgb(${r|0},${g|0},${b|0})`;
+  }
+}
+
+let activeMatKey = "matX0";
+const matCanvas = document.getElementById("matCanvas");
+function drawMatrix(hoverRow = -1) {
+  const m = P[activeMatKey];
+  const rect = matCanvas.parentElement.getBoundingClientRect();
+  const W = Math.max(360, Math.floor(rect.width - 20));
+  const H = 420;
+  matCanvas.width = W;
+  matCanvas.height = H;
+  const ctx = matCanvas.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+
+  const barW = 10;
+  const cellW = (W - barW - 4) / 32;
+  const rowH = H / 123;
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  const padBg = dark ? "#1f2937" : "#e5e9f0";
+
+  for (let r = 0; r < 123; r++) {
+    const y = r * rowH;
+    const entry = m.active[String(r)];
+    const isPad = !entry;
+    ctx.globalAlpha = isPad ? 0.25 : 1.0;
+    ctx.fillStyle = rowColor(r);
+    ctx.fillRect(0, y, barW, Math.ceil(rowH));
+    if (isPad) {
+      ctx.fillStyle = padBg;
+      ctx.fillRect(barW + 4, y, W - barW - 4, Math.ceil(rowH));
+    } else {
+      const bins = entry[0];
+      for (let c = 0; c < 32; c++) {
+        const t = (bins.charCodeAt(c) - 65) / 15.0 - 1.0;
+        ctx.fillStyle = divColor(t);
+        ctx.fillRect(barW + 4 + c * cellW, y, Math.ceil(cellW), Math.ceil(rowH));
+      }
+    }
+    if (r === hoverRow) {
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(0, y, W, Math.max(rowH, 3));
+    }
+  }
+  ctx.globalAlpha = 1.0;
+}
+
+matCanvas.addEventListener("mousemove", e => {
+  const rect = matCanvas.getBoundingClientRect();
+  const y = e.clientY - rect.top;
+  const r = Math.max(0, Math.min(122, Math.floor((y / rect.height) * 123)));
+  drawMatrix(r);
+  const entry = P[activeMatKey].active[String(r)];
+  if (!entry) {
+    document.getElementById("matHover").innerHTML =
+      `<strong>第 ${r} 行</strong> · ${rowTypeLabel(r)} <span class="badge b-warn">补位行（pad=True，注意力权重严格为 0）</span>`;
+  } else {
+    document.getElementById("matHover").innerHTML =
+      `<strong>第 ${r} 行</strong> · ${P.activeLabels[String(r)]} <span class="badge b-ok">有效行</span> · L2范数 <code>${entry[1].toFixed(2)}</code> · 前6维 <code>[${entry[2].join(", ")}]</code>`;
+  }
+});
+matCanvas.addEventListener("mouseleave", () => drawMatrix(-1));
+
+document.getElementById("btnMatX0").onclick = () => {
+  activeMatKey = "matX0";
+  document.getElementById("btnMatX0").classList.add("active");
+  document.getElementById("btnMatHf").classList.remove("active");
+  drawMatrix(-1);
+};
+document.getElementById("btnMatHf").onclick = () => {
+  activeMatKey = "matHf";
+  document.getElementById("btnMatHf").classList.add("active");
+  document.getElementById("btnMatX0").classList.remove("active");
+  drawMatrix(-1);
+};
+
+// 2D Kitchen Spatial Bias Map
+let activeHead = 0;
+const mapCanvas = document.getElementById("mapCanvas");
+function drawMap() {
+  const rect = mapCanvas.parentElement.getBoundingClientRect();
+  const W = Math.max(360, Math.floor(rect.width - 20));
+  const H = 420;
+  mapCanvas.width = W;
+  mapCanvas.height = H;
+  const ctx = mapCanvas.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+
+  const ents = P.entities2d;
+  const xs = ents.map(e => e.x), zs = ents.map(e => e.z);
+  const minX = Math.min(...xs) - 1.2, maxX = Math.max(...xs) + 1.2;
+  const minZ = Math.min(...zs) - 1.2, maxZ = Math.max(...zs) + 1.2;
+  const scale = Math.min((W - 40) / (maxX - minX), (H - 40) / (maxZ - minZ));
+  const ox = (W - (maxX - minX) * scale) / 2;
+  const oy = (H - (maxZ - minZ) * scale) / 2;
+  const px = x => ox + (x - minX) * scale;
+  const pz = z => H - (oy + (z - minZ) * scale);
+
+  const maxB = Math.max(0.05, ...ents.map(e => Math.abs(e.bias[activeHead])));
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  const ink = dark ? "#e6edf7" : "#142033";
+
+  ents.filter(e => e.type === "station").forEach(e => {
+    const cx = px(e.x), cz = pz(e.z);
+    const rw = e.w * scale * 0.92, rh = e.l * scale * 0.92;
+    ctx.fillStyle = divColor(e.bias[activeHead] / maxB);
+    ctx.strokeStyle = dark ? "#475569" : "#94a3b8";
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(cx - rw / 2, cz - rh / 2, rw, rh);
+    ctx.strokeRect(cx - rw / 2, cz - rh / 2, rw, rh);
+    ctx.fillStyle = ink;
+    ctx.font = "10px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(e.bias[activeHead].toFixed(2), cx, cz + 3);
+  });
+
+  ents.filter(e => e.type === "loose").forEach(e => {
+    const cx = px(e.x), cz = pz(e.z);
+    ctx.beginPath();
+    ctx.arc(cx, cz, Math.max(6, scale * 0.25), 0, Math.PI * 2);
+    ctx.fillStyle = "#10b981";
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  ents.filter(e => e.type === "chef").forEach(e => {
+    const cx = px(e.x), cz = pz(e.z);
+    const r = Math.max(10, scale * 0.36);
+    ctx.beginPath();
+    ctx.arc(cx, cz, r, 0, Math.PI * 2);
+    ctx.fillStyle = divColor(e.bias[activeHead] / maxB);
+    ctx.fill();
+    ctx.strokeStyle = e.idx === 6 ? "#dc2626" : ink;
+    ctx.lineWidth = e.idx === 6 ? 3 : 2;
+    ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("C" + (e.idx - 6), cx, cz + 4);
+  });
+
+  const byIdx = Object.fromEntries(ents.map(e => [e.idx, e]));
+  P.relEdges.forEach(ed => {
+    const a = byIdx[ed.chef], b = byIdx[ed.target];
+    if (!a || !b) return;
+    ctx.beginPath();
+    ctx.moveTo(px(a.x), pz(a.z));
+    ctx.lineTo(px(b.x), pz(b.z));
+    ctx.strokeStyle = ed.type === "J" ? "#7c3aed" : "#0284c7";
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash(ed.type === "K" ? [5, 4] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  const relTxt = P.relEdges.length
+    ? P.relEdges.map(e => `<code>${e.type}</code>: ${e.chefLabel} ↔ ${e.targetLabel}`).join("；")
+    : "本帧无 J/K 关系边";
+  document.getElementById("mapInfo").innerHTML =
+    `<strong>Head ${activeHead} 空间偏置</strong>（相对厨师 C0，红框标出）· 本帧真实关系边：${relTxt}`;
+}
+
+document.querySelectorAll("#headBtns .btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    activeHead = Number(btn.dataset.h);
+    document.querySelectorAll("#headBtns .btn").forEach(b => b.classList.toggle("active", b === btn));
+    drawMap();
+  });
+});
+
+// Token evolution table
+document.getElementById("traceHead").innerHTML =
+  `<th>行号</th><th>代表性实体</th>` + P.stageNames.map(s => `<th class="num">${s}（‖h‖ / cos）</th>`).join("");
+document.getElementById("traceBody").innerHTML = P.tokenTrace.map(t => `
+  <tr>
+    <td class="mono">#${t.idx}</td>
+    <td><strong>${t.label}</strong></td>
+    ${t.norms.map((n, i) => `<td class="num mono">${n.toFixed(2)} <span style="color:var(--text-muted)">/ ${t.cos[i].toFixed(2)}</span></td>`).join("")}
+  </tr>
+`).join("");
+
+// ======================== 4. Complete Layer Table ========================
+const LAYERS = [
+  ["front", "backbone.obj_emb", "[B, N, *] int64", "[B, N, *, 32]", "查物体嵌入表（padding_idx=0）", "(64, 32)", 2048],
+  ["front", "backbone.station_emb", "[B, N] int64", "[B, N, 16]", "查工作台嵌入表（padding_idx=0）", "(64, 16)", 1024],
+  ["front", "backbone.item.linear", "[B, N, 92]", "[B, N, 128]", "Linear(16+32+32+12 → 128) + ReLU", "(128, 92) + (128,)", 11904],
+  ["front", "backbone.global_proj", "[B, 7]", "[B, 1, 128]", "Linear(7→128) → ReLU → Linear(128→128)", "2 层 MLP", 17536],
+  ["front", "backbone.order_proj", "[B, 5, 42]", "[B, 5, 128]", "Linear(32+10→128) → ReLU → Linear(128→128)", "2 层 MLP", 22016],
+  ["front", "backbone.chef_proj", "[B, 4, 145]", "[B, 4, 128]", "Linear(17+128→128) → ReLU → Linear(128→128)", "2 层 MLP（含 prev_JKL）", 35200],
+  ["front", "backbone.station_proj", "[B, 48, 150]", "[B, 48, 128]", "Linear(16+6+128→128) → ReLU → Linear(128→128)", "2 层 MLP（无 JK）", 35840],
+  ["front", "backbone.loose_proj", "[B, 64, 128]", "[B, 64, 128]", "Linear(128→128) → ReLU → Linear(128→128)", "2 层 MLP（无 JK）", 33024],
+  ["front", "backbone.readout", "—（广播）", "[B, 1, 128]", "可学习第 122 行读出 token", "(1, 1, 128)", 128],
+
+  ["tr", "transformer.rel_bias", "rel [B, 2, 123, 123]", "[B, 4, 123, 123] × 4层", "einsum('brij,rh->bhij') 对称 J/K 偏置（初值 0）", "(4, 2, 4)", 32],
+  ["tr", "transformer.spatial[0..3]", "delta [B, 123, 123, 2]", "[B, 4, 123, 123] × 4层", "每层独立 MLP(2→32→ReLU→4) × both", "4 × 228", 912],
+  ["tr", "transformer.layers[0..3].norm1", "[B, 123, 128]", "[B, 123, 128]", "注意力前 Pre-LayerNorm", "4 × (128×2)", 1024],
+  ["tr", "transformer.layers[0..3].qkv", "[B, 123, 128]", "Q,K,V [B, 4, 123, 32]", "Linear(128→384) 拆分 4 头", "4 × (384×128+384)", 198144],
+  ["tr", "transformer.layers[0..3].out_proj", "[B, 123, 128]", "[B, 123, 128]", "4头 SDPA(含三种偏置) 输出投影 + 残差", "4 × (128×128+128)", 66048],
+  ["tr", "transformer.layers[0..3].norm2", "[B, 123, 128]", "[B, 123, 128]", "FFN 前 Pre-LayerNorm", "4 × (128×2)", 1024],
+  ["tr", "transformer.layers[0..3].linear1/2", "[B, 123, 128]", "[B, 123, 128]", "FFN：Linear(128→256) → ReLU → Linear(256→128) + 残差", "4 × 65,920", 263680],
+  ["tr", "transformer.final_norm", "[B, 123, 128]", "[B, 123, 128]", "主干最终 LayerNorm → BackboneOutput", "(128×2)", 256],
+
+  ["head", "policy_head（OC2Net）", "[B, n_chefs, 256]", "[B, n_chefs, 15]", "cat(h_chefs, h_readout) → 128 → 9+2+2+2 logits", "2 层 MLP（厨师共享）", 34831],
+  ["head", "value_head（OC2Net）", "[B, 128]", "[B]", "h_readout → 128 → 1 标量价值", "2 层 MLP", 16641]
+];
+
+const STAGE_BADGE = { front: "前端编码", tr: "4层偏置主干", head: "策略/价值头" };
+let curLayerFilter = "all";
+function renderLayerTable() {
+  const rows = LAYERS.filter(r => curLayerFilter === "all" || r[0] === curLayerFilter);
+  const sum = rows.reduce((a, r) => a + r[6], 0);
+  document.getElementById("layerTableBody").innerHTML = rows.map(r => `
+    <tr>
+      <td><span class="badge" style="background:var(--surface-2);border:1px solid var(--border)">${STAGE_BADGE[r[0]]}</span></td>
+      <td class="mono">${r[1]}</td>
+      <td class="mono">${r[2]}</td>
+      <td class="mono">${r[3]}</td>
+      <td>${r[4]}</td>
+      <td class="mono" style="color:var(--text-muted)">${r[5]}</td>
+      <td class="num mono">${r[6].toLocaleString()}</td>
+    </tr>
+  `).join("") + `
+    <tr class="total-row">
+      <td colspan="6">当前筛选合计参数量（其中共享主干 OC2Backbone = 689,840，完整 OC2Net = 741,312）</td>
+      <td class="num mono">${sum.toLocaleString()}</td>
+    </tr>
+  `;
+}
+document.querySelectorAll("#layerFilter .pill").forEach(btn => {
+  btn.addEventListener("click", () => {
+    curLayerFilter = btn.dataset.f;
+    document.querySelectorAll("#layerFilter .pill").forEach(b => b.classList.toggle("active", b === btn));
+    renderLayerTable();
+  });
+});
+renderLayerTable();
+
+// Theme toggle + initial canvas draw
+const themeBtn = document.getElementById("themeToggle");
+themeBtn.addEventListener("click", () => {
+  const html = document.documentElement;
+  const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  html.setAttribute("data-theme", next);
+  themeBtn.textContent = next === "dark" ? "切换浅色模式" : "切换深色模式";
+  drawMatrix(-1);
+  drawMap();
+});
+window.addEventListener("resize", () => { drawMatrix(-1); drawMap(); });
+drawMatrix(-1);
+drawMap();
+</script>
+</body>
+</html>
