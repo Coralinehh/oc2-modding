@@ -303,12 +303,12 @@ from oc2rl.recording import episode_arrays, find_episodes, load_episode
 
 for path in find_episodes(录像根目录):
     ep = load_episode(path)       # 原始快照、动作 [T, 厨师数, 4]、terminal、source、数据完整性警告
-    arrays = episode_arrays(ep)   # 用当前的编码器编码：obs 每项 [T + 1, ...]、actions [T, 厨师数 × 4]、rewards、terminated
+    arrays = episode_arrays(ep)   # 用当前的编码器编码：obs 每项 [T + 1, ...]、loose_ids [T + 1, 64]、actions [T, 厨师数 × 4]、actions_onehot [T, 厨师数, 12]、rewards、terminated
 ```
 
 `load_episode` 会检查数据完整性，问题写进 `ep.warnings`：帧数不连续、文件没写完（游戏崩溃）、缺 `meta.json`、`end` 为 `done` 但最后一行不是终止行。`ep.terminal` 按 `end == "done"` 判断；没有 `end` 时（游戏崩溃）按最后一行是不是 `null` 判断。
 
-`episode_arrays` 的观测和动作与 `OC2Env` 的观测空间、动作空间一致，奖励是分数增量（不含塑形），只有回合真正结束时最后一步的 `terminated` 为真。
+`episode_arrays` 的观测和动作与 `OC2Env` 的观测空间、动作空间一致，奖励是分数增量（不含塑形），只有回合真正结束时最后一步的 `terminated` 为真。`actions_onehot` 是同一批动作的 one-hot 编码（方向 9 维 + J、K、L），把动作当作网络输入时用它，见观测文档 8.7 节。`loose_ids`（`[T + 1, 64]` int64，补位为 `-1`）记录每帧各散放物品槽位的 `entityId`，不进观测空间，供 world model 训练时跨帧对齐散放物品。
 
 `rl/scripts/inspect_recording.py` 打印每一局的统计：关卡、来源、结束原因、步数、分数、交单数、有火的步数、每位厨师的空闲比例、方向分布和 J、K、L 按下的次数，以及数据完整性的警告；加 `--encode` 再报告编码器的警告。
 

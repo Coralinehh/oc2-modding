@@ -235,18 +235,132 @@ uv run python scripts/smoke_bridge.py --host 192.168.1.20 --port 15777 --level 2
 
 ### 5.4 训练
 
+所有游戏都开好、在地图上选好生存模式以后，在 `rl` 目录下运行：
+
 ```powershell
-uv run python scripts/train_ppo.py                         # 读 games.toml，三关随机
-uv run python scripts/train_ppo.py --levels 2              # 只练寿司 1-2（3 = 寿司 1-3，7 = 激流 2-1）
-uv run python scripts/train_ppo.py --resume runs\<时间>\latest.pt   # 继续训练
-uv run python scripts/train_ppo.py --record-every 10       # 顺便录下训练中的对局：每个游戏每 10 局录 1 局
+uv run python scripts/train_ppo.py                                  # 读 games.toml，三关随机
+uv run python scripts/train_ppo.py --levels 2                       # 只练寿司 1-2（3 = 寿司 1-3，7 = 急流 2-1）
+uv run python scripts/train_ppo.py --games lan.toml --total-steps 5000000
+uv run python scripts/train_ppo.py --resume runs\<时间>\latest.pt    # 继续训练
+uv run python scripts/train_ppo.py --record-every 10                # 顺便录下训练中的对局：每个游戏每 10 局录 1 局
+uv run python scripts/train_ppo.py --help                           # 全部参数
 ```
 
-- 输出在 `rl\runs\<时间>\`：`log.csv`（每次更新一行）、`config.json`、`ckpt_*.pt`、`latest.pt`，录制时还有 `recordings\`。
-- **录制**：`--record-every N` 每个游戏每 N 局录 1 局（默认 0，不录），`--record-dir` 改存放位置。录像和人类录制是同一种格式，给 world model 攒数据用；meta 里记着这一局开始时的训练步数 `trainStep` 和更新次数 `update`（对应 `ckpt_<update>.pt`）。每步约 0.3 KB，100 万步全录约 300 MB。用 `uv run python scripts/inspect_recording.py runs\<时间>\recordings` 查看，详见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md) 6.4 节。
-- Ctrl+C 会先存档再退出。
-- 所有超参数都能从命令行改，见 `uv run python scripts/train_ppo.py --help`。
-- 某个游戏掉线时训练会继续，它恢复后（重新进入地图）会自动接回来。
+#### 运行参数
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--games` | `games.toml` | 游戏实例列表（5.2 节）。默认的文件不存在时只连本机 `127.0.0.1:15777`；指定的文件不存在时报错 |
+| `--levels` | `2 3 7` | 每局从这些关卡里随机选：2 = 寿司 1-2，3 = 寿司 1-3，7 = 急流 2-1 |
+| `--frames` | `6` | 每步多少帧（6 帧 = 0.1 秒）。录像、world model 都按 6 帧一步，没有特别理由不要改 |
+| `--run-dir` | `runs\<开始时间>` | 输出目录。继续训练时默认是 checkpoint 所在的目录 |
+| `--resume` | 无 | 从 checkpoint 继续训练，见下文“继续训练” |
+| `--record-every` | `0` | 录下训练中的对局：每个游戏每 N 局录 1 局；0 = 不录。见下文“录制” |
+| `--record-dir` | `<run-dir>\recordings` | 录像存到哪里 |
+
+#### PPO 参数
+
+`PPOConfig`（`rl/src/oc2rl/ppo.py`）的每个字段都能从命令行改，下划线换成连字符，例如 `--rollout-steps 512`、`--lr 1e-4`；开关类的写 `--shaping` / `--no-shaping`。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--total-steps` | 1000000 | 训练的总步数，所有游戏加起来，只算有效的步（加载中、掉线时的占位步不算）。继续训练时是整个训练的总目标，不是“再跑多少步” |
+| `--rollout-steps` | 1024 | 每次更新前，每个游戏采多少步。2 个游戏时每次更新用 2048 步的数据 |
+| `--epochs` | 4 | 每次更新把这批数据过几遍 |
+| `--minibatch-size` | 256 | 每个小批量多少步。一批的有效步数少于它时跳过这次更新（例如游戏都在加载） |
+| `--gamma` | 0.99 | 折扣因子；塑形用同一个值 |
+| `--gae-lambda` | 0.95 | GAE 的 λ |
+| `--clip` | 0.2 | PPO 的裁剪范围 |
+| `--lr` | 2.5e-4 | 学习率（Adam） |
+| `--ent-coef` | 0.01 | 熵奖励的系数，越大越鼓励探索 |
+| `--vf-coef` | 0.5 | 价值损失的系数 |
+| `--max-grad-norm` | 0.5 | 梯度裁剪 |
+| `--reward-scale` | 0.01 | 奖励乘以它再训练：分数 × 0.01，一单几十分变成零点几 |
+| `--max-episode-steps` | 3000 | 每局最多多少步（3000 步 = 5 分钟游戏时间），到了就截断。生存模式打得好时回合可能一直不结束 |
+| `--shaping` / `--no-shaping` | 开 | 势函数塑形（`shaping.py`）：奖励再加上 γ·Φ(s′) − Φ(s)，Φ 是手头的食材离满足当前订单还差多少（单位：分），着火时扣分。不改变最优策略 |
+| `--save-every` | 10 | 每几次更新存一个 checkpoint |
+| `--seed` | 0 | 随机种子（网络初始化、环境的关卡选择） |
+| `--device` | 有 CUDA 时 `cuda`，否则 `cpu` | |
+| `--d-model`、`--n-layers`、`--n-heads` | 128、2、4 | 网络大小（Transformer 的宽度、层数、注意力头数） |
+
+#### 输出
+
+都在 `rl\runs\<时间>\` 里：
+
+| 文件 | 内容 |
+|---|---|
+| `config.json` | 这次运行的全部参数，加上关卡、游戏列表、每步帧数、录制设置 |
+| `log.csv` | 每次更新一行，列的含义见下文 |
+| `ckpt_<更新次数>.pt` | 每 `--save-every` 次更新存一个，训练结束或 Ctrl+C 时也存一个 |
+| `latest.pt` | 最新的 checkpoint，和最后一个 `ckpt_*.pt` 相同 |
+| `recordings\` | 录制时才有（`--record-every`） |
+
+checkpoint 里有网络和优化器的状态、训练步数、更新次数和当时的参数。
+
+#### 屏幕输出和 log.csv
+
+每打完一局打印一行：
+
+```
+  episode 10 (env 0): score -60, phi mean -63.7 max 12.0, fire 79%, 1301 steps
+```
+
+| 项 | 含义 |
+|---|---|
+| `episode 10 (env 0)` | 第几局（所有游戏加起来）、哪个游戏（`games.toml` 里的顺序，从 0 开始） |
+| `score` | 这一局的真实分数，不含塑形 |
+| `phi mean`、`max` | 这一局势函数 Φ 的平均值、最高值。最高值大致表示“最远做到了哪一步”，例如备齐一张订单的食材 |
+| `fire` | 有工作台着火的步数占比 |
+| `1301 steps` | 这一局的步数；被 `--max-episode-steps` 截断时后面标 `(truncated)` |
+
+每次更新打印一行，同时写进 `log.csv`：
+
+```
+update 6 step 12103: ep_score -60.0 (last 8), phi mean 16.4 max 36.5, fire 0%, rollout phi max 43.0, 41 steps/s (2 envs, 98% valid), update 1.3s | pg -0.003 v 0.008 ent 8.44 kl 0.0110 clip 0.17 ev +0.37
+```
+
+| 屏幕上 | `log.csv` 的列 | 含义 |
+|---|---|---|
+| `update`、`step` | `update`、`step` | 第几次更新、累计训练步数 |
+| `(last 8)` | — | 参与下面几项平均的局数，最多 20 |
+| — | `episodes` | 到目前一共打完几局 |
+| `ep_score` | `ep_score` | 最近 20 局真实分数的平均 |
+| `phi mean`、`max` | `ep_phi_mean`、`ep_phi_max` | 最近 20 局 Φ 平均值、最高值的平均 |
+| `fire` | `ep_fire_frac` | 最近 20 局着火步数占比的平均 |
+| `rollout phi max` | `rollout_phi_max` | 这一批数据里 Φ 的最高值，不用等一局打完就能看出有没有进展 |
+| — | `ep_len` | 最近 20 局的平均步数 |
+| `steps/s` | `steps_per_s` | 采样速度：这一批的有效步数 ÷ 采样用时，所有游戏加起来 |
+| `valid` | `valid_frac` | 这一批里有效步的比例；加载、掉线时的占位步无效 |
+| `update` 后的秒数 | `update_s` | 这次网络更新用了多久 |
+| `pg` | `pg_loss` | 策略损失 |
+| `v` | `v_loss` | 价值损失 |
+| `ent` | `entropy` | 策略的熵（两位厨师加起来）。均匀随机时约 8.55（每位 ln 9 + 3 ln 2），越低说明策略越确定 |
+| `kl` | `approx_kl` | 更新前后策略的近似 KL 散度，表示一次更新让策略变了多少；长期偏大（例如超过 0.05）时可以考虑调小 `--lr` |
+| `clip` | `clip_frac` | 被裁剪的样本比例 |
+| `ev` | `explained_var` | 价值函数对回报的解释方差；越接近 1 说明价值估计越准，负数说明还不如常数 |
+
+还没打完任何一局时，平均值显示为 `nan`。
+
+#### 继续训练
+
+```powershell
+uv run python scripts/train_ppo.py --resume runs\<时间>\latest.pt --total-steps 2000000
+```
+
+- 恢复网络、优化器、训练步数和更新次数；输出默认写回同一个目录，`log.csv` 接着往下写，`config.json` 被这次的参数覆盖。
+- `--total-steps` 是整个训练的总目标。已经达到时直接退出，并提示要传多大的值。
+- 网络大小（`--d-model` 等）要和原来的一样，否则读不进 checkpoint。其余参数（学习率、关卡等）按这次的命令行，可以改。
+- 观测编码改过以后（例如 J、K 目标标记），旧的 checkpoint 不能用。
+
+#### 录制
+
+`--record-every N` 每个游戏每 N 局录 1 局（默认 0，不录），`--record-dir` 改存放位置。录像和人类录制是同一种格式，给 world model 攒数据用；meta 里记着这一局开始时的训练步数 `trainStep` 和更新次数 `update`（对应 `ckpt_<update>.pt`）。录下的是训练时按策略分布采样、实际发给游戏的动作。每步约 0.3 KB，100 万步全录约 300 MB。用 `uv run python scripts/inspect_recording.py runs\<时间>\recordings` 查看，详见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md) 6.4 节。
+
+#### 中断和掉线
+
+- Ctrl+C：先存 checkpoint 再退出。录制时，没打完的局以 `stopped` 或 `error` 结束。
+- 某个游戏掉线时训练继续，它的步算作无效；它恢复后（重新进入地图）每 10 秒自动重连一次，连上就接回来。
+- 所有游戏都掉线时，训练原地等待，不空转。
 
 ## 6. 游戏里的调试按键
 
@@ -255,7 +369,7 @@ uv run python scripts/train_ppo.py --record-every 10       # 顺便录下训练�
 | 按键 | 作用 |
 |---|---|
 | F1 | 开关人类录制：把人的操作和世界状态按训练的格式录下来，存到 `LocalLow\Team17\Overcooked2\OC2Modding\recordings\`，详见 [rl_recording.zh-CN.md](rl_recording.zh-CN.md)；用 `uv run python scripts/inspect_recording.py` 查看。录模型（随机策略）的操作用 `scripts/record_policy.py`，见同一文档第 6 节 |
-| F7 / F8 / F9 | 开寿司 1-2 / 寿司 1-3 / 激流 2-1 |
+| F7 / F8 / F9 | 开寿司 1-2 / 寿司 1-3 / 急流 2-1 |
 | F10 | 重开当前关卡 |
 | F11 | 开关 RL 输入的测试脚本（驱动第 1 位厨师） |
 | F12 | 开关状态快照的自动采集（每 0.5 秒一份，存到 `LocalLow\Team17\Overcooked2\OC2Modding\snapshots\`） |
