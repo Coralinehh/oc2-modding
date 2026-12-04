@@ -14,7 +14,7 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 from oc2rl.bridge import BridgeError, GameBridge
-from oc2rl.env import OC2Env
+from oc2rl.env import ONEHOT_ACTION_DIM, OC2Env, actions_to_onehot
 
 FIXTURES = sorted((Path(__file__).parent / "fixtures").glob("rapids_2_1_2p_*.json"))
 
@@ -159,6 +159,28 @@ def test_action_space_shape():
     env = OC2Env(n_chefs=2)
     assert env.action_space.nvec.tolist() == [9, 2, 2, 2, 9, 2, 2, 2]
     assert np.all(env.action_space.sample() < env.action_space.nvec)
+
+
+def test_actions_to_onehot():
+    # 两位厨师：[右, 按住 J] 和 [静止, 按住 K、L]
+    onehot = actions_to_onehot([3, 1, 0, 0, 0, 0, 1, 1])
+    assert onehot.shape == (2, ONEHOT_ACTION_DIM) and onehot.dtype == np.float32
+    assert onehot[0].tolist() == [0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0]
+    assert onehot[1].tolist() == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
+    # 方向部分每组恰好一个 1；前面的维度原样保留
+    batch = np.stack([OC2Env(n_chefs=2).action_space.sample() for _ in range(5)])
+    out = actions_to_onehot(batch)
+    assert out.shape == (5, 2, ONEHOT_ACTION_DIM)
+    assert np.all(out[..., :9].sum(-1) == 1)
+    assert np.array_equal(out[..., :9].argmax(-1), batch.reshape(5, 2, 4)[..., 0])
+    assert np.array_equal(out[..., 9:], batch.reshape(5, 2, 4)[..., 1:])
+    assert actions_to_onehot(np.zeros((0, 8), dtype=np.int64)).shape == (0, 2, ONEHOT_ACTION_DIM)
+
+
+@pytest.mark.parametrize("bad", [[3, 1, 0], [9, 0, 0, 0], [-1, 0, 0, 0], [0, 2, 0, 0]])
+def test_actions_to_onehot_rejects_bad_actions(bad):
+    with pytest.raises(ValueError):
+        actions_to_onehot(bad)
 
 
 def test_load_games(tmp_path):

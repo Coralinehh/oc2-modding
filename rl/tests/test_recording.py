@@ -91,7 +91,14 @@ def test_episode_arrays_match_env_spaces(tmp_path):
     for key, sub in space.spaces.items():
         assert arrays["obs"][key].shape == (4, *sub.shape), key
         assert arrays["obs"][key].dtype == sub.dtype, key
+    assert "loose_ids" not in arrays["obs"]
+    assert "chef_held_ids" not in arrays["obs"]
+    assert arrays["loose_ids"].shape == (4, 64) and arrays["loose_ids"].dtype == np.int64
+    assert arrays["chef_held_ids"].shape == (4, 4) and arrays["chef_held_ids"].dtype == np.int64
     assert arrays["actions"].tolist()[1] == B[0] + B[1]  # 和 OC2Env 的 MultiDiscrete 一样按厨师拼接
+    assert arrays["actions_onehot"].shape == (3, 2, 12)
+    assert arrays["actions_onehot"][1].tolist() == [[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],   # B[0] = [上, K]
+                                                    [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1]]   # B[1] = [下, L]
     scores = [s["score"]["total"] for s in SNAPSHOTS]
     np.testing.assert_allclose(arrays["rewards"], np.diff(scores))
     assert arrays["terminated"].tolist() == [False, False, True]

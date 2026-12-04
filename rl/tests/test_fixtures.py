@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from oc2rl import encode
+from oc2rl import LOOSE_SCHEMA, STATION_SCHEMA, encode
 
 FIXTURES = sorted((Path(__file__).parent / "fixtures").glob("*.json"))
 
@@ -30,4 +30,12 @@ def test_fixture_encodes_cleanly(path: Path):
     in_hand = {i["entityId"] for i in snapshot["items"] if i.get("heldBy") is not None}
     targets = [t for c in snapshot["chefs"] for t in (c.get("jTarget"), c.get("kTarget"))
                if t and t["entityId"] not in in_hand]
-    assert obs.station_nums[:, 6:14].sum() + obs.loose_nums[:, 0:8].sum() == len(targets)
+    st_flags = (
+        obs.station_nums[:, STATION_SCHEMA.num_slice("j_target_flags")].sum()
+        + obs.station_nums[:, STATION_SCHEMA.num_slice("k_target_flags")].sum()
+    )
+    loose_flags = (
+        obs.loose_nums[:, LOOSE_SCHEMA.num_slice("j_target_flags")].sum()
+        + obs.loose_nums[:, LOOSE_SCHEMA.num_slice("k_target_flags")].sum()
+    )
+    assert st_flags + loose_flags == len(targets)

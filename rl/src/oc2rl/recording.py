@@ -34,7 +34,7 @@ import numpy as np
 
 from .bridge import FRAME_RATE
 from .encoder import encode
-from .env import _total_score, to_dict
+from .env import _total_score, actions_to_onehot, to_dict
 
 FORMAT = 1
 FRAMES_PER_STEP = 6
@@ -134,7 +134,13 @@ def episode_arrays(ep: Episode, n_chefs: int | None = None) -> dict[str, Any]:
     """用当前的编码器把一局编码成和 OC2Env 一致的数组。
 
     - obs：dict，每项 [T + 1, ...]，键和 OC2Env 的观测空间相同
+    - loose_ids：[T + 1, 64] int64，每帧每个散放物品槽位的 entityId（补位为 -1），
+      供 world model 训练时做跨帧槽位对齐（不进模型输入）
+    - chef_held_ids：[T + 1, 4] int64，每帧每位厨师手持物品的 entityId（空手/补位为 -1），
+      供 world model 对齐 held → loose 的新散放物品
     - actions：[T, n_chefs × 4]，和 OC2Env 的动作空间相同（默认取录像里的全部厨师）
+    - actions_onehot：[T, n_chefs, 12] float32，同一批动作的 one-hot 编码（actions_to_onehot），
+      把动作当作输入（world model、上一步动作）时用
     - rewards：[T]，分数增量（不含塑形）
     - terminated：[T]，只有回合真正结束时最后一步为真
     - warnings：编码器的警告（去重）
@@ -149,9 +155,13 @@ def episode_arrays(ep: Episode, n_chefs: int | None = None) -> dict[str, Any]:
     if ep.terminal and ep.n_steps > 0:
         terminated[-1] = True
 
+    actions = ep.actions[:, :n_chefs].reshape(ep.n_steps, n_chefs * 4)
     return {
         "obs": obs,
-        "actions": ep.actions[:, :n_chefs].reshape(ep.n_steps, n_chefs * 4),
+        "loose_ids": np.stack([o.loose_ids for o in encoded]),
+        "chef_held_ids": np.stack([o.chef_held_ids for o in encoded]),
+        "actions": actions,
+        "actions_onehot": actions_to_onehot(actions),
         "rewards": np.diff(scores),
         "terminated": terminated,
         "warnings": sorted({w for o in encoded for w in o.warnings}),

@@ -1,7 +1,8 @@
 """Gymnasium 环境：通过 RLBridge 按步驱动游戏。
 
 - 观测：编码器的输出（文档 13.1 节），一个 Dict，每项对应 Observation 的一个数组
-- 动作：MultiDiscrete([9, 2, 2, 2] × 厨师数)，每位厨师一组（方向、J、K、L），文档第 8 节
+- 动作：MultiDiscrete([9, 2, 2, 2] × 厨师数)，每位厨师一组（方向、J、K、L），文档第 8 节；
+  把动作当作网络输入时用 actions_to_onehot() 转成 one-hot（文档 8.7 节）
 - 奖励：这一步的分数增量（文档 12.5 节）；可选加上势函数塑形（shaping.py），单位都是分
 - 回合结束：游戏回合结束（生存模式时间耗尽）时 terminated = True
 """
@@ -25,57 +26,63 @@ import numpy as np
 from gymnasium import spaces
 
 from .bridge import DEFAULT_HOST, DEFAULT_PORT, RAPIDS_2_1, SUSHI_1_2, SUSHI_1_3, BridgeError, GameBridge
-from .encoder import (
-    CHEF_CODE_COLS,
-    CHEF_DIM,
-    GLOBAL_DIM,
-    LOOSE_CODE_COLS,
-    LOOSE_DIM,
-    MAX_CHEFS,
-    MAX_LOOSE,
-    MAX_ORDERS,
-    MAX_STATIONS,
-    ORDER_CODE_COLS,
-    ORDER_DIM,
-    STATION_CODE_COLS,
-    STATION_DIM,
-    Observation,
-    encode,
-)
+from .encoder import Observation, encode
+from .schema import CODE_LIMIT, ENTITY_SCHEMAS, GLOBAL_SCHEMA, MAX_CHEFS, PartSchema
 from .shaping import Shaper, ShapingConfig, count_fires, potential
 
 TARGET_LEVELS = (SUSHI_1_2, SUSHI_1_3, RAPIDS_2_1)
 # 通信出错：连接断开、超时、对方发来坏数据、游戏拒绝开局（例如还停在标题画面）
 _FAILURES = (OSError, BridgeError, ValueError, struct.error)
-CODE_LIMIT = 64  # 编码字段取值上限（不含）。编码表只追加，留足余量
 NUM_DIRECTIONS = 9
+ACTION_FIELDS = 4  # 每位厨师一组：方向、J、K、L
+ONEHOT_ACTION_DIM = NUM_DIRECTIONS + 3  # 方向 one-hot 9 维 + J、K、L
 
 
-def _part_space(rows: int, dim: int, code_cols: tuple[int, ...]) -> dict[str, spaces.Box]:
-    n_codes = len(code_cols)
+def actions_to_onehot(actions: Any) -> np.ndarray:
+    """动作 → 作为网络输入用的 one-hot 编码（文档 8.7 节）。
+
+    输入是 OC2Env 的动作格式：最后一维按厨师拼接，[..., 厨师数 × 4]，每组 [方向, J, K, L]。
+    输出 [..., 厨师数, 12] 的 float32：前 9 维是方向的 one-hot，后 3 维是 J、K、L（0 / 1）。
+    前面的维度（时间、批次）原样保留。Episode.actions 那种 [T, 厨师数, 4] 先 reshape 成 [T, 厨师数 × 4]。
+
+    动作空间、通信协议、录像文件仍然用 [方向, J, K, L]；这个函数只在把动作当作输入时用。
+    """
+    a = np.asarray(actions)
+    if a.ndim == 0 or a.shape[-1] % ACTION_FIELDS != 0:
+        raise ValueError(f"动作的最后一维应是厨师数 × {ACTION_FIELDS}，实际形状 {a.shape}")
+    a = a.astype(np.int64).reshape(*a.shape[:-1], a.shape[-1] // ACTION_FIELDS, ACTION_FIELDS)
+    direction, buttons = a[..., 0], a[..., 1:]
+    if np.any((direction < 0) | (direction >= NUM_DIRECTIONS)):
+        raise ValueError(f"方向应在 0–{NUM_DIRECTIONS - 1}")
+    if np.any((buttons != 0) & (buttons != 1)):
+        raise ValueError("J、K、L 应为 0 或 1")
+    out = np.zeros((*a.shape[:-1], ONEHOT_ACTION_DIM), dtype=np.float32)
+    np.put_along_axis(out, direction[..., None], 1.0, axis=-1)
+    out[..., NUM_DIRECTIONS:] = buttons
+    return out
+
+
+def _part_space(schema: PartSchema) -> dict[str, spaces.Box]:
     return {
-        "codes": spaces.Box(0, CODE_LIMIT - 1, (rows, n_codes), np.int64),
-        "nums": spaces.Box(-np.inf, np.inf, (rows, dim - n_codes), np.float32),
-        "mask": spaces.Box(0.0, 1.0, (rows,), np.float32),
+        "codes": spaces.Box(0, CODE_LIMIT - 1, (schema.max_rows, schema.n_codes), np.int64),
+        "nums": spaces.Box(-np.inf, np.inf, (schema.max_rows, schema.n_nums), np.float32),
+        "mask": spaces.Box(0.0, 1.0, (schema.max_rows,), np.float32),
     }
 
 
 def observation_space() -> spaces.Dict:
     """和 Observation 的字段一一对应（去掉 warnings）。"""
-    parts = {
-        "order": _part_space(MAX_ORDERS, ORDER_DIM, ORDER_CODE_COLS),
-        "chef": _part_space(MAX_CHEFS, CHEF_DIM, CHEF_CODE_COLS),
-        "station": _part_space(MAX_STATIONS, STATION_DIM, STATION_CODE_COLS),
-        "loose": _part_space(MAX_LOOSE, LOOSE_DIM, LOOSE_CODE_COLS),
+    entries: dict[str, spaces.Space] = {
+        "global_nums": spaces.Box(-np.inf, np.inf, (GLOBAL_SCHEMA.n_nums,), np.float32),
     }
-    entries: dict[str, spaces.Space] = {"global_nums": spaces.Box(-np.inf, np.inf, (GLOBAL_DIM,), np.float32)}
-    for name, part in parts.items():
-        for key, space in part.items():
+    for name, schema in ENTITY_SCHEMAS.items():
+        for key, space in _part_space(schema).items():
             entries[f"{name}_{key}"] = space
     return spaces.Dict(entries)
 
 
-_OBS_FIELDS = tuple(f.name for f in dataclasses.fields(Observation) if f.name != "warnings")
+_OBS_META_FIELDS = frozenset({"warnings", "loose_ids", "chef_held_ids"})
+_OBS_FIELDS = tuple(f.name for f in dataclasses.fields(Observation) if f.name not in _OBS_META_FIELDS)
 
 
 def to_dict(obs: Observation) -> dict[str, np.ndarray]:

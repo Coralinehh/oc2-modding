@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import codes
-from .encoder import _merge_stacks
+from .encoder import merge_stacks
 
 _WRAPPED = re.compile(r"^\w+\[\w+\]\((?P<inner>.+)\)$")
 
@@ -147,7 +147,7 @@ def potential(snapshot: dict[str, Any], cfg: ShapingConfig = ShapingConfig()) ->
         need.update(d)
 
     by_node: dict[str, list[float]] = {}
-    for item in _merge_stacks(snapshot.get("items") or [], _NullCtx()):
+    for item in merge_stacks(snapshot.get("items") or []):
         for node, value in item_units(item, demands):
             if node in need:
                 by_node.setdefault(node, []).append(value)
@@ -175,10 +175,3 @@ class Shaper:
         reward = self.cfg.gamma * phi_next - self.phi
         self.phi = phi_next
         return reward
-
-
-class _NullCtx:
-    """_merge_stacks 要一个能记警告的上下文；塑形不关心警告（编码器已经报过了）。"""
-
-    def warn(self, message: str) -> None:
-        pass
