@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>Story 1-2 双厨专家录像</title>
+<style>body{font:16px 'Microsoft YaHei',sans-serif;margin:24px auto;width:min(94vw,920px);color:#192a36}header,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}canvas{width:100%;background:#f1ede4;border:1px solid #c4c4be;margin:14px 0}input[type=range]{flex:1}pre{white-space:pre-wrap}button,select{font:inherit}</style>
+<h1>双厨专家录像回放</h1><header><label>选择录像中的 steps.jsonl.gz <input type=file id="file" accept=".gz,.jsonl"></label></header>
+<canvas width="900" height="585" id="map"></canvas><section><button id="play">播放 / 暂停</button><input id="frame" type="range" min="0" max="0" value="0"><label>速度 <select id="speed"><option>1</option><option>2</option><option>4</option></select> ×</label></section><pre id="info">等待选择本地文件。</pre>
+<script>
+const el=id=>document.getElementById(id),ctx=el('map').getContext('2d');let rows=[],timer=0;
+const foods=x=>({Seaweed:'海苔',SushiFish:'鱼','Pot[Cooked](SushiRice)':'饭',SushiRice:'米',ChoppedSushiFish:'切鱼'}[x]||x);
+const label=i=>!i?'':i.isPlate?'盘'+i.contents.map(foods).join('+'):i.cooking?'锅'+(i.contents.length?(' '+i.cooking.state+' '+i.cooking.progress.toFixed(1)):''):i.stackSize?'盘堆 '+i.stackSize:foods(i.object);
+function draw(){if(!rows.length)return;let k=Number(el('frame').value),s=rows[k].snapshot;
+ctx.clearRect(0,0,900,585);const items=new Map(s.items.map(i=>[i.entityId,i]));
+const stations=s.stations.list,xs=stations.map(t=>t.center[0]),zs=stations.map(t=>t.center[2]);
+const scale=Math.min(800/(Math.max(...xs)-Math.min(...xs)+1.2),475/(Math.max(...zs)-Math.min(...zs)+1.2));
+const pt=p=>[55+(p[0]-Math.min(...xs))*scale,55+(Math.max(...zs)-p[2])*scale];
+ctx.textAlign='center';function text(t,x,y){ctx.fillStyle='#193340';ctx.font='13px sans-serif';ctx.fillText(t,x,y,90)}
+for(let t of stations){let [x,y]=pt(t.center);ctx.fillStyle=t.onFire?'#ff784b':'#d0c8b5';ctx.fillRect(x-29,y-24,58,48);
+text(t.dispenses?foods(t.dispenses):({ChoppingBoard:'砧板',Hob:'炉',ServingWindow:'送餐口',PlateReturn:'回盘口',Counter:'台面',Bin:'垃圾桶'}[t.kind]||t.kind),x,y-4);
+text(label(items.get(t.item?.entityId)),x,y+14)}
+for(let i of s.items.filter(i=>!i.attached&&i.heldBy==null&&!i.onStation)){let [x,y]=pt(i.pos);text(label(i),x,y)}
+s.chefs.forEach((c,j)=>{let [x,y]=pt(c.pos);ctx.beginPath();ctx.fillStyle=j?'#ca7c25':'#377da3';ctx.arc(x,y,14,0,2*Math.PI);ctx.fill();ctx.fillStyle='white';ctx.fillText(String(j+1),x,y+4);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+21*c.facing[0],y-21*c.facing[1]);ctx.stroke();text(label(s.items.find(i=>i.heldBy===j)),x,y+30)});
+el('info').textContent='步 '+k+' / '+(rows.length-1)+'    模拟时间 '+(s.unityTime-rows[0].snapshot.unityTime).toFixed(1)+' 秒    原生得分 '+s.score.total+'    已送餐 '+s.score.deliveries+'    剩余 '+s.flow.timeRemaining+' 秒\n联合动作 '+JSON.stringify(rows[k].actions)}
+function stop(){clearTimeout(timer);timer=0}
+el('file').onchange=async e=>{stop();try{let f=e.target.files[0],stream=f.stream();if(f.name.endsWith('.gz'))stream=stream.pipeThrough(new DecompressionStream('gzip'));rows=(await new Response(stream).text()).trim().split('\n').map(JSON.parse);el('frame').max=rows.length-1;el('frame').value=0;draw()}catch(err){el('info').textContent=String(err)}};
+el('frame').oninput=draw;el('play').onclick=()=>{if(timer)return stop();function advance(){let k=+el('frame').value;if(k>=rows.length-1)return stop();const dt=rows[k+1].snapshot.unityTime-rows[k].snapshot.unityTime;timer=setTimeout(()=>{el('frame').value=k+1;draw();advance()},1000*dt/Number(el('speed').value))}advance()};
+</script></html>
