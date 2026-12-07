@@ -58,6 +58,7 @@ class GameBridge:
         # timeout：建立连接；step_timeout：普通命令（一步正常只要几十毫秒，超时就当掉线）；
         # reset_timeout：开局，包括加载场景和开局倒计时，不要设得太短
         self.address = (host, port)
+        self._reset_id = 0
         self.step_timeout, self.reset_timeout = step_timeout, reset_timeout
         try:
             self.sock = socket.create_connection((host, port), timeout=timeout)
@@ -69,7 +70,8 @@ class GameBridge:
 
     def reset(self, level: int | None = None) -> dict[str, Any]:
         """开第 level 关（None = 重开当前关卡），等回合开始后返回第一帧状态。"""
-        return self._request({"cmd": "reset", "level": level}, self.reset_timeout)
+        self._reset_id += 1
+        return self._request({"cmd": "reset", "level": level, "request_id": self._reset_id}, self.reset_timeout)
 
     def step(self, actions: Sequence[Action], frames: int = 6) -> dict[str, Any]:
         """写入每位厨师的动作，推进 frames 帧，返回之后的状态。"""

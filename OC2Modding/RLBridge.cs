@@ -43,7 +43,7 @@ namespace OC2Modding
         private const float ResetTimeout = 120f; // real seconds
         private const int MaxMessageBytes = 16 * 1024 * 1024;
 
-        private enum Phase { AwaitCommand, Stepping, Resetting }
+        private enum Phase { AwaitCommand, Stepping, WaitingForScene, Resetting }
 
         /* Accept thread -> main thread hand-off */
         private static readonly object sync = new object();
@@ -56,7 +56,28 @@ namespace OC2Modding
         private static int stepCount;
 
         private static int resetOldFlowId;
+        private static bool nativeLoadOutstanding;
         private static float resetStart;
+        private static float resetLimit;
+        private static int? resetLevel;
+        private static long lastRequestId;
+        private static long? resetId;
+        private static bool IsResetPending => phase == Phase.WaitingForScene || phase == Phase.Resetting;
+
+        private static void TraceReset(string stage)
+        {
+            GameLog.LogMessage($"RL reset: {stage} id={resetId} level={resetLevel} frame={Time.frameCount} loading={LoadingScreenFlow.IsLoading} elapsed={Time.realtimeSinceStartup - resetStart:F3}");
+        }
+
+        private static void FailReset(string code, string message)
+        {
+            TraceReset(code);
+            var result = Error(message);
+            result["code"] = code;
+            result["request_id"] = resetId;
+            Send(result);
+            phase = Phase.AwaitCommand;
+        }
 
         /* Settings restored on disconnect */
         private static int savedCaptureFramerate;
@@ -139,6 +160,12 @@ namespace OC2Modding
         /* Called from the plugin's LateUpdate: after this frame's game logic has run */
         public static void LateUpdate()
         {
+            // A socket timeout cannot cancel a LoadLevel that Unity has already accepted.
+            if (nativeLoadOutstanding && ResetReady())
+            {
+                nativeLoadOutstanding = false;
+                GameLog.LogMessage($"RL reset: native_load_settled frame={Time.frameCount}");
+            }
             TakePendingClient();
             if (client == null)
             {
@@ -147,6 +174,14 @@ namespace OC2Modding
 
             try
             {
+                if (IsResetPending)
+                {
+                    if (!PollResetClient()) return;
+                    if (Time.realtimeSinceStartup - resetStart >= resetLimit)
+                    {
+                        FailReset(phase == Phase.WaitingForScene ? "scene_transition_timeout" : "round_ready_timeout", "reset timed out");
+                    }
+                }
                 switch (phase)
                 {
                     case Phase.Stepping:
@@ -159,17 +194,15 @@ namespace OC2Modding
                         phase = Phase.AwaitCommand;
                         break;
 
+                    case Phase.WaitingForScene:
+                        if (nativeLoadOutstanding || LoadingScreenFlow.IsLoading) return;
+                        DispatchLoad();
+                        if (phase == Phase.Resetting) return;
+                        break;
+
                     case Phase.Resetting:
-                        if (!ResetReady())
-                        {
-                            if (Time.realtimeSinceStartup - resetStart > ResetTimeout)
-                            {
-                                Send(Error($"reset timed out after {ResetTimeout}s"));
-                                phase = Phase.AwaitCommand;
-                                break;
-                            }
-                            return;
-                        }
+                        if (!ResetReady()) return;
+                        TraceReset("ready");
                         stepCount = 0;
                         SendState("reset");
                         phase = Phase.AwaitCommand;
@@ -207,7 +240,7 @@ namespace OC2Modding
                         return;
 
                     case "reset":
-                        if (StartReset(msg["level"]))
+                        if (StartReset(msg))
                         {
                             return;
                         }
@@ -245,21 +278,73 @@ namespace OC2Modding
             }
         }
 
-        private static bool StartReset(JToken level)
+        // AwaitCommand may block at a simulation boundary. Pending reset phases must not.
+        private static bool PollResetClient()
         {
-            ServerKitchenFlowControllerBase flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
-            resetOldFlowId = flow != null ? flow.GetInstanceID() : 0;
-
-            RLInput.ClearAll();
-            bool ok = (level == null || level.Type == JTokenType.Null) ? RLLevel.Restart() : RLLevel.Load((int)level);
-            if (!ok)
+            Socket socket = client.Client;
+            if (!socket.Poll(0, SelectMode.SelectRead)) return true;
+            int available = socket.Available;
+            if (available == 0) { Disconnect(); return false; }
+            if (available < 4) return true;
+            var header = new byte[4];
+            if (socket.Receive(header, 0, 4, SocketFlags.Peek) != 4) return true;
+            int length = BitConverter.ToInt32(header, 0);
+            if (length < 0 || length > MaxMessageBytes) throw new IOException("invalid pending command size");
+            if (available < 4 + length) return true;
+            JObject msg = Receive();
+            string cmd = (string)msg["cmd"];
+            if (cmd == "close") { Disconnect(); return false; }
+            if (cmd == "reset" && (long?)msg["request_id"] == resetId && (int?)msg["level"] == resetLevel)
             {
-                Send(Error("level load refused (see the in-game log)"));
+                TraceReset("coalesced_duplicate");
+                return true; // one logical request, one terminal response
+            }
+            var error = Error("another command arrived before reset finished");
+            error["code"] = "reset_busy";
+            error["request_id"] = msg["request_id"];
+            Send(error);
+            return true;
+        }
+
+        private static bool StartReset(JObject msg)
+        {
+            long? id = (long?)msg["request_id"];
+            if (id.HasValue && id.Value <= lastRequestId)
+            {
+                var error = Error("reset request ID already consumed on this connection");
+                error["code"] = "duplicate_reset";
+                error["request_id"] = id;
+                Send(error);
                 return false;
             }
+            int deadline = (int?)msg["timeout_ms"] ?? (int)(ResetTimeout * 1000);
+            if (deadline < 1 || deadline > ResetTimeout * 1000)
+            {
+                var error = Error("invalid reset deadline");
+                error["code"] = "invalid_reset_deadline";
+                Send(error);
+                return false;
+            }
+            if (id.HasValue) lastRequestId = id.Value;
+            resetId = id;
+            resetLimit = deadline / 1000f;
+            resetLevel = (int?)msg["level"];
             resetStart = Time.realtimeSinceStartup;
-            phase = Phase.Resetting;
+            RLInput.ClearAll();
+            phase = Phase.WaitingForScene;
+            TraceReset(nativeLoadOutstanding ? "waiting_prior_dispatch" : LoadingScreenFlow.IsLoading ? "waiting_existing_load" : "accepted");
             return true;
+        }
+
+        private static void DispatchLoad()
+        {
+            var flow = UnityEngine.Object.FindObjectOfType<ServerKitchenFlowControllerBase>();
+            resetOldFlowId = flow != null ? flow.GetInstanceID() : 0;
+            phase = Phase.Resetting;
+            TraceReset("dispatch");
+            if (!(resetLevel.HasValue ? RLLevel.Load(resetLevel.Value) : RLLevel.Restart()))
+                FailReset("level_load_refused", "level load refused (see the in-game log)");
+            else nativeLoadOutstanding = true;
         }
 
         /* The new level's round is running and every local chef has merged inputs */
@@ -378,6 +463,7 @@ namespace OC2Modding
             // before saving the settings this connection will restore on disconnect
             RLRecorder.StopFor("bridge");
 
+            lastRequestId = 0;
             client = c;
             stream = c.GetStream();
             phase = Phase.AwaitCommand;
@@ -408,6 +494,10 @@ namespace OC2Modding
             catch (Exception)
             {
             }
+            if (IsResetPending) TraceReset("disconnect");
+            phase = Phase.AwaitCommand;
+            resetId = null;
+            resetLevel = null;
             client = null;
             stream = null;
 
