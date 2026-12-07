@@ -19,11 +19,13 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 from contextlib import nullcontext
 import csv
 import dataclasses
 from datetime import datetime
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -222,17 +224,96 @@ def _init_distributed(device_arg: str) -> tuple[int, int, int, torch.device]:
     return rank, local_rank, world_size, device
 
 
+def _concat_batches(
+    b1: tuple[dict[str, torch.Tensor], torch.Tensor, dict[str, torch.Tensor]],
+    b2: tuple[dict[str, torch.Tensor], torch.Tensor, dict[str, torch.Tensor]],
+) -> tuple[dict[str, torch.Tensor], torch.Tensor, dict[str, torch.Tensor]]:
+    obs = {k: torch.cat([b1[0][k], b2[0][k]], dim=0) for k in b1[0]}
+    act = torch.cat([b1[1], b2[1]], dim=0)
+    tgt = {k: torch.cat([b1[2][k], b2[2][k]], dim=0) for k in b1[2]}
+    return obs, act, tgt
+
+
+def _iter_mixed_batches(
+    base_store: WMTransitionStore | WMMemmapStore,
+    extra_store: WMTransitionStore | WMMemmapStore,
+    *,
+    batch_size: int,
+    extra_ratio: float,
+    n_batches: int,
+    device: torch.device,
+    seed: int,
+    block_size: int,
+    buffer_blocks: int,
+    rank: int,
+    world_size: int,
+    prefetch: bool,
+) -> Iterator[tuple[dict[str, torch.Tensor], torch.Tensor, dict[str, torch.Tensor]]]:
+    """按固定比例从主库（防遗忘重放）与增广库（补盲数据）各抽一批拼成单个 batch。"""
+    extra_bs = max(1, min(batch_size - 1, int(round(batch_size * extra_ratio))))
+    base_bs = batch_size - extra_bs
+
+    def _cycle(store: WMTransitionStore | WMMemmapStore, bs: int, salt: int):
+        cycle_idx = 0
+        while True:
+            rng = np.random.default_rng(seed + salt + cycle_idx * 997)
+            yield from store.iter_batches(
+                bs,
+                device=device,
+                shuffle=True,
+                rng=rng,
+                block_size=block_size,
+                buffer_blocks=buffer_blocks,
+                rank=rank,
+                world_size=world_size,
+                prefetch=prefetch,
+            )
+            cycle_idx += 1
+
+    it_base = _cycle(base_store, base_bs, 0)
+    it_extra = _cycle(extra_store, extra_bs, 7919)
+    try:
+        for _ in range(n_batches):
+            yield _concat_batches(next(it_base), next(it_extra))
+    finally:
+        it_base.close()
+        it_extra.close()
+
+
+def _set_step_lr(
+    opt: torch.optim.Optimizer,
+    base_lrs: list[float],
+    step: int,
+    total_steps: int,
+    warmup_steps: int,
+    min_lr_ratio: float = 0.01,
+) -> None:
+    if warmup_steps > 0 and step <= warmup_steps:
+        scale = float(step) / float(max(warmup_steps, 1))
+    else:
+        prog = float(step - warmup_steps) / float(max(total_steps - warmup_steps, 1))
+        prog = min(max(prog, 0.0), 1.0)
+        scale = min_lr_ratio + 0.5 * (1.0 - min_lr_ratio) * (1.0 + math.cos(math.pi * prog))
+    for pg, base_lr in zip(opt.param_groups, base_lrs):
+        pg["lr"] = base_lr * scale
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(description="离线训练 OC2WorldModel（支持 Memmap / bf16 / DDP / 续训）")
+    p = argparse.ArgumentParser(description="离线训练 OC2WorldModel（支持 Memmap / bf16 / DDP / 续训 / 双源微调）")
     p.add_argument("--dataset", type=Path, help="Memmap 只读数据集目录（由 build_wm_dataset.py 生成）")
+    p.add_argument("--extra-dataset", type=Path, help="微调增广 Memmap 数据集目录（与 --dataset 按比例混采）")
+    p.add_argument("--extra-ratio", type=float, default=0.5, help="双源混采时每个 batch 来自 --extra-dataset 的比例")
     p.add_argument("--recordings", type=Path, nargs="*", help="录像目录列表（未传 --dataset 时使用）")
     p.add_argument("--cache", type=Path, help="小数据集预编码缓存文件（.pt）")
     p.add_argument("--max-episodes", type=int, help="最多加载前 N 局（冒烟测试用）")
     p.add_argument("--run-dir", type=Path)
-    p.add_argument("--resume", type=Path, help="从 checkpoint（如 latest.pt）断点续训")
+    p.add_argument("--resume", type=Path, help="从 checkpoint（如 latest.pt）断点续训（保留优化器与轮次）")
+    p.add_argument("--init-from", type=Path, help="仅从预训练 checkpoint 加载模型权重做微调（重置优化器与学习率）")
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--batch-size", type=int, default=256, help="单卡 batch size（DDP 下全局 batch = batch-size × GPU 数）")
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--backbone-lr-scale", type=float, default=1.0, help="微调时 backbone 相对 lr 的缩放倍率（如 0.3）")
+    p.add_argument("--warmup-steps", type=int, default=0, help="按步线性 warmup 步数（>0 时启用按步余弦退火）")
     p.add_argument("--weight-decay", type=float, default=1e-4)
     p.add_argument("--val-ratio", type=float, default=0.15)
     p.add_argument("--val-max-steps", type=int, help="每轮验证最多抽前 N 步（千万步数据集加速验证用）")
@@ -252,6 +333,11 @@ def main() -> None:
     p.add_argument("--n-heads", type=int, default=4)
     p.add_argument("--d-ff", type=int, default=256)
     args = p.parse_args()
+
+    if args.resume is not None and args.init_from is not None:
+        p.error("--resume 与 --init-from 不能同时指定")
+    if args.extra_dataset is not None and not (0.0 < args.extra_ratio < 1.0):
+        p.error("--extra-ratio 必须在 (0, 1) 之间")
 
     rank, local_rank, world_size, device = _init_distributed(args.device)
     is_main = rank == 0
@@ -295,6 +381,33 @@ def main() -> None:
             flush=True,
         )
 
+    extra_train_store: WMMemmapStore | None = None
+    extra_val_store: WMMemmapStore | None = None
+    if args.extra_dataset is not None:
+        ex_meta = load_memmap_meta(args.extra_dataset)
+        ex_tr_idx, ex_va_idx, ex_tr_eps, ex_va_eps = split_memmap_episodes(
+            ex_meta, val_ratio=args.val_ratio, seed=args.seed, max_episodes=args.max_episodes
+        )
+        extra_train_store = WMMemmapStore(args.extra_dataset, ex_tr_idx, ex_tr_eps)
+        extra_val_store = WMMemmapStore(args.extra_dataset, ex_va_idx, ex_va_eps) if len(ex_va_idx) > 0 else None
+        if is_main:
+            print(
+                f"Loaded extra dataset ({args.extra_dataset.name}): "
+                f"train {len(ex_tr_eps):,} eps ({len(extra_train_store):,} steps), "
+                f"val {len(ex_va_eps):,} eps ({len(extra_val_store) if extra_val_store else 0:,} steps), "
+                f"extra_ratio={args.extra_ratio:.2f}",
+                flush=True,
+            )
+
+    if args.init_from is not None:
+        init_ckpt = torch.load(args.init_from, map_location="cpu", weights_only=False)
+        init_cfg = init_ckpt.get("config", {})
+        for k in ("d_model", "backbone_layers", "dyn_layers", "n_heads", "d_ff"):
+            if k in init_cfg:
+                setattr(args, k, int(init_cfg[k]))
+    else:
+        init_ckpt = None
+
     raw_model = OC2WorldModel(
         d_model=args.d_model,
         backbone_layers=args.backbone_layers,
@@ -302,6 +415,15 @@ def main() -> None:
         n_heads=args.n_heads,
         d_ff=args.d_ff,
     ).to(device)
+
+    if init_ckpt is not None:
+        raw_model.load_state_dict(init_ckpt["model_state_dict"], strict=True)
+        if is_main:
+            print(
+                f"Initialized weights from {args.init_from} "
+                f"(src epoch={init_ckpt.get('epoch')}, src val={init_ckpt.get('val_loss')})",
+                flush=True,
+            )
 
     if is_main:
         n_bb = sum(x.numel() for x in raw_model.backbone.parameters())
@@ -318,7 +440,19 @@ def main() -> None:
         else raw_model
     )
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    if abs(args.backbone_lr_scale - 1.0) > 1e-6:
+        bb_params = list(raw_model.backbone.parameters())
+        bb_ids = {id(p) for p in bb_params}
+        head_params = [p for p in raw_model.parameters() if id(p) not in bb_ids]
+        param_groups = [
+            {"params": head_params, "lr": args.lr},
+            {"params": bb_params, "lr": args.lr * args.backbone_lr_scale},
+        ]
+        base_lrs = [args.lr, args.lr * args.backbone_lr_scale]
+        opt = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay)
+    else:
+        base_lrs = [args.lr]
+        opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(args.epochs, 1))
     scaler = torch.amp.GradScaler("cuda", enabled=(args.amp == "fp16" and device.type == "cuda"))
     loss_cfg = LossConfig()
@@ -362,7 +496,16 @@ def main() -> None:
                 writer = csv.DictWriter(csv_file, fieldnames=header)
 
     use_prefetch = not args.no_prefetch
-    est_batches = max(1, (min(len(train_store), args.train_max_steps) if args.train_max_steps else len(train_store)) // (args.batch_size * world_size))
+    if extra_train_store is not None:
+        default_steps = int(round(len(extra_train_store) / max(args.extra_ratio, 1e-6)))
+        target_steps = args.train_max_steps or default_steps
+        est_batches = max(1, target_steps // (args.batch_size * world_size))
+    else:
+        est_batches = max(1, (min(len(train_store), args.train_max_steps) if args.train_max_steps else len(train_store)) // (args.batch_size * world_size))
+
+    use_step_sched = args.warmup_steps > 0
+    total_opt_steps = est_batches * args.epochs
+    global_opt_step = (start_epoch - 1) * est_batches
 
     try:
         for epoch in range(start_epoch, args.epochs + 1):
@@ -371,20 +514,42 @@ def main() -> None:
             train_sums: dict[str, float] = {}
             n_batches = 0
             # 各 DDP rank 使用相同 epoch 种子做全局块打乱，再按 rank 切分不相交子集
-            ep_rng = np.random.default_rng(args.seed + epoch * 10007)
+            ep_seed = args.seed + epoch * 10007
+            ep_rng = np.random.default_rng(ep_seed)
 
-            for obs, act, tgt in train_store.iter_batches(
-                args.batch_size,
-                device=device,
-                shuffle=True,
-                rng=ep_rng,
-                block_size=args.block_size,
-                buffer_blocks=args.buffer_blocks,
-                rank=rank,
-                world_size=world_size,
-                prefetch=use_prefetch,
-                max_steps=args.train_max_steps,
-            ):
+            if extra_train_store is not None:
+                batch_iter = _iter_mixed_batches(
+                    train_store,
+                    extra_train_store,
+                    batch_size=args.batch_size,
+                    extra_ratio=args.extra_ratio,
+                    n_batches=est_batches,
+                    device=device,
+                    seed=ep_seed,
+                    block_size=args.block_size,
+                    buffer_blocks=args.buffer_blocks,
+                    rank=rank,
+                    world_size=world_size,
+                    prefetch=use_prefetch,
+                )
+            else:
+                batch_iter = train_store.iter_batches(
+                    args.batch_size,
+                    device=device,
+                    shuffle=True,
+                    rng=ep_rng,
+                    block_size=args.block_size,
+                    buffer_blocks=args.buffer_blocks,
+                    rank=rank,
+                    world_size=world_size,
+                    prefetch=use_prefetch,
+                    max_steps=args.train_max_steps,
+                )
+
+            for obs, act, tgt in batch_iter:
+                if use_step_sched:
+                    global_opt_step += 1
+                    _set_step_lr(opt, base_lrs, global_opt_step, total_opt_steps, args.warmup_steps)
                 opt.zero_grad(set_to_none=True)
                 with _autocast_ctx(device, args.amp):
                     pred, _ = model(obs, act)
@@ -415,7 +580,8 @@ def main() -> None:
                         flush=True,
                     )
 
-            sched.step()
+            if not use_step_sched:
+                sched.step()
 
             # 汇总跨卡训练损失
             if world_size > 1:
@@ -451,6 +617,24 @@ def main() -> None:
                 else:
                     val_metric = float(row["train_total"])
 
+                if extra_val_store is not None:
+                    ex_m = evaluate(
+                        raw_model,
+                        extra_val_store,
+                        args.batch_size,
+                        device,
+                        loss_cfg,
+                        amp=args.amp,
+                        max_steps=args.val_max_steps,
+                        prefetch=use_prefetch,
+                    )
+                    for k, v in ex_m.items():
+                        row[f"ex_{k}"] = v
+                    if val_store is not None:
+                        val_metric = 0.5 * float(row["val_total"]) + 0.5 * float(ex_m["val_total"])
+                    else:
+                        val_metric = float(ex_m["val_total"])
+
                 if writer is None:
                     writer = csv.DictWriter(csv_file, fieldnames=list(row.keys()))
                     writer.writeheader()
@@ -463,15 +647,24 @@ def main() -> None:
                 save_checkpoint(run_dir / "latest.pt", raw_model, opt, sched, epoch, val_metric, best_val, args_dict)
 
                 if val_store is not None:
-                    print(
+                    msg = (
                         f"ep {epoch:03d}/{args.epochs} ({row['sec']:.1f}s) | "
                         f"train={row['train_total']:.4f} val={row['val_total']:.4f} | "
                         f"posMAE={row['chef_pos_mae']:.3f} velMAE={row['chef_vel_mae']:.3f} "
                         f"cChg={row['chef_item_chg_acc']:.2%} sChg={row['st_item_chg_acc']:.2%} "
                         f"jkF1={row['jk_f1']:.2%} spF1={row['spawn_f1']:.2%} "
-                        f"rMAE={row['reward_mae']:.3f} rNZ={row['reward_nz_mae']:.3f}",
-                        flush=True,
+                        f"rMAE={row['reward_mae']:.3f} rNZ={row['reward_nz_mae']:.3f}"
                     )
+                    if extra_val_store is not None:
+                        msg += (
+                            f"\n    [extra_val] val={row['ex_val_total']:.4f} | "
+                            f"posMAE={row['ex_chef_pos_mae']:.3f} velMAE={row['ex_chef_vel_mae']:.3f} "
+                            f"cChg={row['ex_chef_item_chg_acc']:.2%} sChg={row['ex_st_item_chg_acc']:.2%} "
+                            f"jkF1={row['ex_jk_f1']:.2%} spF1={row['ex_spawn_f1']:.2%} "
+                            f"rMAE={row['ex_reward_mae']:.3f} rNZ={row['ex_reward_nz_mae']:.3f} "
+                            f"| comb={val_metric:.4f}"
+                        )
+                    print(msg, flush=True)
                 else:
                     print(f"ep {epoch:03d}/{args.epochs} ({row['sec']:.1f}s) | train={row['train_total']:.4f}", flush=True)
 
