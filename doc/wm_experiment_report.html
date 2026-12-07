@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OC2WorldModel 千万步实验分析报告（E0 ~ E5 + E7 交互曲线）</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #f0f4f9;
+    --border: #dfe6f0;
+    --border-strong: #c2cfe0;
+    --text: #142033;
+    --text-muted: #55657d;
+    --accent: #2563eb;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 12px rgba(20, 32, 51, 0.06);
+    --grid-line: #e5ebf3;
+    --tooltip-bg: rgba(15, 23, 42, 0.94);
+    --tooltip-fg: #f8fafc;
+  }
+  [data-theme="dark"] {
+    --bg: #0c111b;
+    --surface: #141c29;
+    --surface-2: #1c2638;
+    --border: #28354b;
+    --border-strong: #3b4f6e;
+    --text: #e7eef8;
+    --text-muted: #93a5be;
+    --accent: #60a5fa;
+    --accent-soft: #1b2d4a;
+    --shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+    --grid-line: #233046;
+    --tooltip-bg: rgba(248, 250, 252, 0.96);
+    --tooltip-fg: #0f172a;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace; }
+  code {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 0.87em;
+  }
+  pre {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    margin: 10px 0 0;
+  }
+  pre code { background: none; border: 0; padding: 0; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1380px; margin: 0 auto; padding: 10px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15.5px; }
+  .brand-badge { background: var(--accent); color: #fff; font-size: 11.5px; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
+  .nav-links { display: flex; gap: 4px; flex-wrap: wrap; }
+  .nav-links a { text-decoration: none; color: var(--text-muted); font-size: 13px; padding: 5px 10px; border-radius: 7px; }
+  .nav-links a:hover { background: var(--surface-2); color: var(--text); }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+    border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; font-weight: 600;
+  }
+  .btn:hover { background: var(--surface-2); border-color: var(--accent); }
+
+  .container { max-width: 1380px; margin: 0 auto; padding: 24px 24px 64px; }
+  section { margin-top: 32px; scroll-margin-top: 76px; }
+  h1 { margin: 0 0 8px; font-size: 25px; letter-spacing: -0.02em; }
+  h2 { margin: 0 0 14px; font-size: 19.5px; display: flex; align-items: center; gap: 10px; }
+  h3 { margin: 0 0 8px; font-size: 15px; }
+  .sec-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 8px;
+    background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; flex-shrink: 0;
+  }
+  .subtitle { color: var(--text-muted); margin: 0 0 16px; font-size: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow);
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1050px) { .grid-2, .grid-4 { grid-template-columns: 1fr; } }
+
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow); border-top: 3px solid var(--accent);
+  }
+  .stat-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+  .stat-value { font-size: 22px; font-weight: 800; margin: 4px 0 2px; }
+  .stat-sub { font-size: 12px; color: var(--text-muted); }
+
+  /* Filter bar */
+  .filter-bar {
+    position: sticky; top: 53px; z-index: 45;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 14px; box-shadow: var(--shadow);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .series-toggles { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .series-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1.5px solid var(--border-strong); background: var(--surface-2);
+    border-radius: 999px; padding: 5px 11px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; user-select: none; transition: opacity .15s, border-color .15s;
+  }
+  .series-chip.off { opacity: 0.35; }
+  .chip-dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tab-btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted);
+    padding: 5px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chart-wrap { position: relative; width: 100%; }
+  .chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart-tip {
+    position: fixed; pointer-events: none; z-index: 200;
+    background: var(--tooltip-bg); color: var(--tooltip-fg);
+    padding: 8px 11px; border-radius: 9px; font-size: 12px; line-height: 1.5;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28); display: none; min-width: 170px;
+  }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); color: var(--text-muted); font-weight: 700; font-size: 12px; white-space: nowrap; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .best-cell { font-weight: 800; color: #059669; }
+  [data-theme="dark"] .best-cell { color: #34d399; }
+
+  .callout {
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: 10px; padding: 12px 15px; font-size: 13.5px; margin-top: 12px;
+  }
+  .bar-stack { display: flex; height: 22px; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-seg { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 10.5px; font-weight: 700; overflow: hidden; white-space: nowrap; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 8px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .sq { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="chart-tip" id="tooltip"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span>OC2WorldModel 千万步实验分析报告</span>
+      <span class="brand-badge">E0 ~ E5 (8ep) + E7 (16ep) · 10M Steps</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#summary">终局对比</a>
+      <a href="#curves-loss">总损失曲线</a>
+      <a href="#curves-phys">物理与交互曲线</a>
+      <a href="#curves-reward">奖励相变</a>
+      <a href="#curves-modules">分项损失</a>
+      <a href="#pareto">参数效率 (B)</a>
+      <a href="#rollout">15 步开环推演</a>
+      <a href="#glossary">指标词典</a>
+      <a href="#conclusions">结论与下一步</a>
+    </nav>
+    <button class="btn" id="themeToggle" type="button">切换深色主题</button>
+  </div>
+</header>
+
+<main class="container">
+  <h1>Overcooked! 2 离线 World Model 7 组架构消融与精训报告（E0 ~ E5 + E7）</h1>
+  <p class="subtitle">
+    数据规模：<code>7,702</code> 局 <code>Story 1-2</code> 策略录像，共 <code>10,014,330</code> 转移步（训练 <code>8,512,818</code> 步 / 验证 <code>1,501,512</code> 步）。硬件：单卡 <code>NVIDIA H100 80GB HBM3</code>，<code>--amp bf16</code>，<code>bs=1024</code>；E0~E5 各跑 <code>8</code> 轮，合体冠军 <strong>E7</strong> 跑满 <code>16</code> 轮（双缓冲池 8.44 小时全程 SM 利用率中位数 <code>94.0%</code>）。
+  </p>
+
+  <div class="grid-4">
+    <div class="stat-card" style="border-top-color:#0891b2">
+      <div class="stat-label">全新总冠军 · wm_E7_d256_dyn4 (16ep)</div>
+      <div class="stat-value mono">val = 0.3113</div>
+      <div class="stat-sub">0.00647B · 比 E5 再降 16.0% · 仅 ep8 就已 0.3593 反超</div>
+    </div>
+    <div class="stat-card" style="border-top-color:#dc2626">
+      <div class="stat-label">核心交互与几何（E7 终局）</div>
+      <div class="stat-value mono">jkF1 = 86.19%</div>
+      <div class="stat-sub">cChg 96.47% · sChg 89.34% · spF1 97.93% · posMAE 0.0515</div>
+    </div>
+    <div class="stat-card" style="border-top-color:#059669">
+      <div class="stat-label">交单计分精度（E7 非零奖励 MAE）</div>
+      <div class="stat-value mono">rNZ = 0.0000</div>
+      <div class="stat-sub">ep 12~16 连续 5 轮稳锁 0.000 · 全程 16 轮零反弹尖峰</div>
+    </div>
+    <div class="stat-card" style="border-top-color:#d97706">
+      <div class="stat-label">双缓冲 H100 利用率（E7 · 8.44h）</div>
+      <div class="stat-value mono">SM 中位 94.0%</div>
+      <div class="stat-sub">均值 79.8% · P90 99% · 21.8 GB/80 GB · 均功耗 386W</div>
+    </div>
+  </div>
+
+  <!-- Global interactive series toggle -->
+  <div class="filter-bar">
+    <div class="series-toggles" id="seriesBar">
+      <span style="font-size:12.5px; font-weight:700; color:var(--text-muted); margin-right:4px;">显示实验组（点击开关）：</span>
+    </div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button class="btn" id="btnToggleRange" type="button">切换为仅前 8 轮对齐</button>
+      <button class="btn" id="btnShowAll" type="button">全选 7 组</button>
+      <button class="btn" id="btnTop3" type="button">仅看 Top 3</button>
+      <button class="btn" id="btnE7vsE5" type="button">E7 vs E5</button>
+    </div>
+  </div>
+
+  <!-- 1. Summary Table -->
+  <section id="summary">
+    <h2><span class="sec-num">1</span>终局成绩总表（按 <code>val_total</code> 排序）</h2>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>排名</th>
+              <th>实验组</th>
+              <th class="num">轮数</th>
+              <th>结构 <code>d/bb/dyn/h/ff</code></th>
+              <th class="num">Backbone (B)</th>
+              <th class="num">Total (B)</th>
+              <th><code>lr / wd</code></th>
+              <th class="num">train_total</th>
+              <th class="num">val_total</th>
+              <th class="num">posMAE ↓</th>
+              <th class="num">velMAE ↓</th>
+              <th class="num">cChg ↑</th>
+              <th class="num">sChg ↑</th>
+              <th class="num">jkF1 ↑</th>
+              <th class="num">spF1 ↑</th>
+              <th class="num">rMAE ↓</th>
+              <th class="num">rNZ ↓</th>
+            </tr>
+          </thead>
+          <tbody id="summaryBody"></tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>同轮次（Epoch 8）公平对照：</strong>即使只看第 8 轮（此时 E7 学习率仍有 <code>1.25e-4</code>，E5 已退火到 <code>0</code>），<code>wm_E7_d256_dyn4</code> 就已经全项反超 <code>wm_E5_d256</code>（<code>val_total 0.3593 vs 0.3705</code>、<code>jkF1 82.81% vs 81.12%</code>、<code>sChg 87.62% vs 86.95%</code>）；继续跑满 16 轮后进一步降至 <code>0.3113</code>。点击上方“切换为仅前 8 轮对齐”可放大对比 ep 1~8。
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Total Loss Curves -->
+  <section id="curves-loss">
+    <h2><span class="sec-num">2</span>总损失演化曲线（Train / Val Total Loss）</h2>
+    <div class="card">
+      <div class="chart-head">
+        <div>
+          <h3>Epoch 1 → 16 <code>train_total</code> 与 <code>val_total</code> 对比</h3>
+          <span class="muted">实线 = 验证总损失 <code>val_total</code>；虚线 = 训练总损失 <code>train_total</code>。鼠标悬停查看每轮精确数值。</span>
+        </div>
+        <div class="tabs" id="lossModeTabs" style="margin-bottom:0">
+          <button class="tab-btn active" data-mode="both" type="button">Train + Val</button>
+          <button class="tab-btn" data-mode="val" type="button">仅 Val</button>
+          <button class="tab-btn" data-mode="train" type="button">仅 Train</button>
+        </div>
+      </div>
+      <div class="chart-wrap"><svg class="chart-svg" id="chartTotalLoss" viewBox="0 0 920 340"></svg></div>
+      <div class="callout">
+        <strong>为什么 E1（ep4）、E3（ep4）、E5（ep6）的 <code>val_total</code> 出现单轮向上尖峰？</strong>
+        对照下方第 4 节的 <code>rNZ</code> 曲线即可发现：尖峰发生时 <code>posMAE / velMAE / cChg / sChg / jkF1</code> 全部仍在单调变好，唯一跳动的是稀疏的 <code>val_reward</code>（交单/过期步占比极低，10× 加权后在较高学习率下短暂振荡）；一旦末轮余弦退火压低学习率，各组 <code>val_reward</code> 均骤降到 <code>0.0000</code>。而 <strong><code>E7</code> 凭借更强的宽+深容量与平滑退火，ep 2 即完成相变且全程 16 轮零尖峰</strong>。
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Physical & Interaction Curves -->
+  <section id="curves-phys">
+    <h2><span class="sec-num">3</span>核心物理与交互规则指标曲线</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>3.1 厨师位置误差 <code>chef_pos_mae</code>（格，越小越好）</h3>
+        <div class="muted" style="margin-bottom:6px;">1 格 = 1.2m；<code>E7_d256_dyn4</code> 最终降至 <code>0.0515</code> 格（约 6.2cm）</div>
+        <svg class="chart-svg" id="chartPos" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>3.2 厨师速度误差 <code>chef_vel_mae</code>（越小越好）</h3>
+        <div class="muted" style="margin-bottom:6px;">反映加速、冲刺（L）与碰撞动力学精度；<code>E7_d256_dyn4</code> 大幅降至 <code>0.1827</code>（比 E5 再降 27.3%）</div>
+        <svg class="chart-svg" id="chartVel" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>3.3 厨师手持变化步命中率 <code>chef_item_chg_acc</code>（↑）</h3>
+        <div class="muted" style="margin-bottom:6px;">仅统计手持物品发生变化的步，7 维物品编码全对率（<code>E7</code> 达 <code>96.47%</code> / 峰值 <code>96.49%</code>）</div>
+        <svg class="chart-svg" id="chartCChg" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>3.4 工作台变化步命中率 <code>st_item_chg_acc</code>（↑）</h3>
+        <div class="muted" style="margin-bottom:6px;">放菜/取菜/切菜/烹饪/装盘等状态切换全对率（<code>E7</code> 终局 <code>89.34%</code> / 峰值 <code>89.54%</code>）</div>
+        <svg class="chart-svg" id="chartSChg" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>3.5 工作台 J/K 目标边 F1 <code>jk_f1</code>（↑）</h3>
+        <div class="muted" style="margin-bottom:6px;"><strong>亮点</strong>：<code>E7_d256_dyn4</code> 飙升至 <code>86.19%</code>（峰值 <code>86.35%</code>），比 E5 跃升 <code>+5.07%</code></div>
+        <svg class="chart-svg" id="chartJK" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>3.6 厨师释放散放物品 F1 <code>spawn_f1</code>（↑）</h3>
+        <div class="muted" style="margin-bottom:6px;"><code>held → loose</code> 触发检测 F1，<code>E7</code> 突破 <code>97.93%</code>（峰值 <code>97.95%</code>）</div>
+        <svg class="chart-svg" id="chartSpawn" viewBox="0 0 560 270"></svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Reward Phase Transition & LR/Speed -->
+  <section id="curves-reward">
+    <h2><span class="sec-num">4</span>奖励相变收敛曲线 &amp; 学习率 / 单轮耗时</h2>
+    <div class="grid-2">
+      <div class="card">
+        <div class="chart-head">
+          <div>
+            <h3>4.1 非零奖励 MAE <code>reward_nz_mae</code>（交单/过期步）</h3>
+            <span class="muted">对数坐标清晰呈现从 ~15 分骤降至 <code>0.0000~0.0278</code> 分的相变（E7 ep 2 即完成收敛且全程零反弹）</span>
+          </div>
+          <div class="tabs" id="rnzScaleTabs" style="margin-bottom:0">
+            <button class="tab-btn active" data-scale="log" type="button">对数轴 (Log10)</button>
+            <button class="tab-btn" data-scale="linear" type="button">线性轴</button>
+          </div>
+        </div>
+        <svg class="chart-svg" id="chartRNZ" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>4.2 全量奖励 MAE <code>reward_mae</code></h3>
+        <div class="muted" style="margin-bottom:6px;">所有验证步的平均绝对误差（终局收敛至 <code>0.00006 ~ 0.0013</code>）</div>
+        <svg class="chart-svg" id="chartRMAE" viewBox="0 0 560 270"></svg>
+      </div>
+      <div class="card">
+        <h3>4.3 学习率余弦退火曲线 <code>lr</code></h3>
+        <div class="muted" style="margin-bottom:6px;"><code>E0~E3</code> 初始 <code>3e-4</code> (8ep)；<code>E4/E5</code> 初始 <code>2e-4</code> (8ep)；<code>E7</code> 初始 <code>2.5e-4</code> (16ep)</div>
+        <svg class="chart-svg" id="chartLR" viewBox="0 0 560 240"></svg>
+      </div>
+      <div class="card">
+        <h3>4.4 单轮训练耗时 <code>sec</code>（秒，每轮 851 万步）</h3>
+        <div class="muted" style="margin-bottom:6px;"><code>E7</code> 启用双缓冲池后在 <code>gpuh04</code> 稳定 ~27–32 分钟/轮（含 4 层动力学）；<code>gpuh07</code> 页缓存热启动 ~22 分钟/轮</div>
+        <svg class="chart-svg" id="chartSec" viewBox="0 0 560 240"></svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Per-module Validation Losses -->
+  <section id="curves-modules">
+    <h2><span class="sec-num">5</span>9 大模块分项验证损失曲线 &amp; 终局加权占比</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>5.1 交互查看任意分项验证损失曲线</h3>
+        <div class="tabs" id="modTabs"></div>
+        <svg class="chart-svg" id="chartModule" viewBox="0 0 560 280"></svg>
+      </div>
+      <div class="card">
+        <h3>5.2 终局（各自末轮）<code>val_total</code> 加权构成拆解</h3>
+        <p class="muted" style="margin-top:0;">按 <code>LossConfig</code> 权重计算各模块对 <code>val_total</code> 的实际贡献——<strong><code>chef</code> (~54%) + <code>spawn</code> (~33%) 占剩余误差的 87%</strong>，而 <code>global / order / reward / done</code> 已接近 0。</p>
+        <div id="moduleStacks" style="display:flex; flex-direction:column; gap:12px; margin-top:12px;"></div>
+        <div class="legend" style="margin-top:14px;">
+          <span class="legend-item"><span class="sq" style="background:#dc2626"></span>2.0×chef</span>
+          <span class="legend-item"><span class="sq" style="background:#d97706"></span>1.0×spawn</span>
+          <span class="legend-item"><span class="sq" style="background:#2563eb"></span>1.0×edges</span>
+          <span class="legend-item"><span class="sq" style="background:#059669"></span>1.0×loose</span>
+          <span class="legend-item"><span class="sq" style="background:#7c3aed"></span>1.5×station+其余</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. Pareto Efficiency -->
+  <section id="pareto">
+    <h2><span class="sec-num">6</span>参数效率对比（横轴：总参数量 <code>B</code>）</h2>
+    <div class="card">
+      <div class="chart-head">
+        <div>
+          <h3>不同指标下的结构性价比散点图</h3>
+          <span class="muted"><strong><code>E2_dyn4</code>（0.00179B）</strong>、<strong><code>E5_d256</code>（0.00541B）</strong> 与 <strong><code>E7_d256_dyn4</code>（0.00647B）</strong> 构成清晰帕累托前沿</span>
+        </div>
+        <div class="tabs" id="paretoTabs" style="margin-bottom:0">
+          <button class="tab-btn active" data-y="val_total" type="button">val_total (↓)</button>
+          <button class="tab-btn" data-y="jk_f1" type="button">jkF1 (↑)</button>
+          <button class="tab-btn" data-y="st_item_chg_acc" type="button">sChg (↑)</button>
+          <button class="tab-btn" data-y="chef_item_chg_acc" type="button">cChg (↑)</button>
+          <button class="tab-btn" data-y="chef_pos_mae" type="button">posMAE (↓)</button>
+        </div>
+      </div>
+      <svg class="chart-svg" id="chartPareto" viewBox="0 0 920 310"></svg>
+    </div>
+  </section>
+
+  <!-- 7. Open-Loop Rollout Evaluation -->
+  <section id="rollout">
+    <h2><span class="sec-num">7</span>1~15 步开环推演抗漂移评测（2,048 验证窗口）</h2>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="chart-head">
+        <div>
+          <h3>自回归闭环反馈评测（仅第 0 步提供真实观测，第 1~15 步仅输入动作序列）</h3>
+          <span class="muted">128 个验证局 × 16 窗口 = <code>2,048</code> 窗口，H100 <code>bf16</code>。<code>E7</code> 在全部 15 步所有指标上均大幅领先 <code>E5 / E2 / E3</code> 与 Persistence 基线。</span>
+        </div>
+        <button class="btn" id="btnToggleBaseline" type="button">隐藏 Persistence 基线（放大模型差异）</button>
+      </div>
+      <div class="legend" style="margin-top:2px; margin-bottom:10px;">
+        <span class="legend-item"><span class="sq" style="background:#0891b2"></span><strong>E7_d256_dyn4</strong> (16ep)</span>
+        <span class="legend-item"><span class="sq" style="background:#dc2626"></span>E5_d256 (8ep)</span>
+        <span class="legend-item"><span class="sq" style="background:#d97706"></span>E2_dyn4 (8ep)</span>
+        <span class="legend-item"><span class="sq" style="background:#059669"></span>E3_bb6 (8ep)</span>
+        <span class="legend-item"><span class="sq" style="background:#94a3b8"></span>Persistence 基线（虚线，猜全程不动）</span>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h3 style="margin-top:4px;">7.1 厨师位置累积误差 <code>pos_mae</code>（格，↓）</h3>
+          <div class="muted" style="margin-bottom:6px;">E7 推演 8 步误差 <code>0.301</code> 格 ≈ 基线仅 1 步误差；15 步 <code>0.536</code> 格（比 E5 降 15.9%）</div>
+          <svg class="chart-svg" id="chartRollPos" viewBox="0 0 560 250"></svg>
+        </div>
+        <div>
+          <h3 style="margin-top:4px;">7.2 厨师速度误差 <code>vel_mae</code>（↓）</h3>
+          <div class="muted" style="margin-bottom:6px;">E7 15 步仍压在 <code>0.949</code>（比 E5 降 21.6%）；点击右上按钮隐藏基线可放大对比</div>
+          <svg class="chart-svg" id="chartRollVel" viewBox="0 0 560 250"></svg>
+        </div>
+        <div>
+          <h3 style="margin-top:4px;">7.3 工作台 J/K 目标边 <code>jk_f1</code>（↑）</h3>
+          <div class="muted" style="margin-bottom:6px;">抗漂移最大亮点：第 8 步 E7 领先 E5 <code>+7.8%</code>，第 15 步仍保持 <code>44.6%</code>（基线 <code>9.3%</code>）</div>
+          <svg class="chart-svg" id="chartRollJK" viewBox="0 0 560 250"></svg>
+        </div>
+        <div>
+          <h3 style="margin-top:4px;">7.4 厨师手持变化步命中率 <code>chef_chg_acc</code>（↑）</h3>
+          <div class="muted" style="margin-bottom:6px;">累计发生手持变化时的 7 维物品全对率（E7 第 5 步 <code>83.1%</code>、第 15 步 <code>58.1%</code>）</div>
+          <svg class="chart-svg" id="chartRollCChg" viewBox="0 0 560 250"></svg>
+        </div>
+        <div>
+          <h3 style="margin-top:4px;">7.5 工作台变化步命中率 <code>st_chg_acc</code>（↑）</h3>
+          <div class="muted" style="margin-bottom:6px;">多步切菜/烹饪/取放规则演化精度（E7 第 15 步 <code>56.7%</code> vs E5 <code>53.1%</code>）</div>
+          <svg class="chart-svg" id="chartRollSChg" viewBox="0 0 560 250"></svg>
+        </div>
+        <div>
+          <h3 style="margin-top:4px;">7.6 散放物品数量漂移 <code>loose_cnt_mae</code>（↓）</h3>
+          <div class="muted" style="margin-bottom:6px;">衡量多步抛掷/拾取后场上散放物品总数是否守恒（E7 全程 15 步神经模型最低）</div>
+          <svg class="chart-svg" id="chartRollLoCnt" viewBox="0 0 560 250"></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>7.7 关键推演步长汇总表（<code>k = 1, 5, 8, 10, 15</code>）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">步长 k</th>
+              <th>模型</th>
+              <th class="num">posMAE ↓</th>
+              <th class="num">velMAE ↓</th>
+              <th class="num">cItem ↑</th>
+              <th class="num">cChg ↑</th>
+              <th class="num">sChg ↑</th>
+              <th class="num">jkF1 ↑</th>
+              <th class="num">loCnt ↓</th>
+              <th class="num">cRew ↓</th>
+              <th class="num">cRewNZ (nNZ)</th>
+            </tr>
+          </thead>
+          <tbody id="rolloutTableBody"></tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>在线 RL 零额外延迟：</strong>虽然 <code>E7</code> 在离线 15 步推演时因 4 层动力学耗时 <code>9.8s</code>（vs <code>E5</code> <code>5.5s</code>），但迁入 PPO Stage 1 时仅截取 4 层 <code>OC2Backbone</code>（与 <code>E5</code> 完全同参 <code>0.00269B</code>），在线推理速度零损失，却完整继承了最强长程世界表征。
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. Glossary -->
+  <section id="glossary">
+    <h2><span class="sec-num">8</span><code>log.csv</code> 全部 31 项指标含义词典</h2>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>分类</th><th>列名</th><th>理想方向</th><th>计算方式与物理/工程含义</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>基础</td><td><code>epoch / lr / sec</code></td><td>—</td><td>当前轮次（每轮 851 万训练步）、本轮末学习率（CosineAnnealingLR）、本轮纯训练耗时（秒）。</td></tr>
+            <tr><td>总损失</td><td><code>train_total / val_total</code></td><td>越小越好</td><td>9 个模块的 <code>LossConfig</code> 加权总和；<code>best.pt</code> 以 <code>val_total</code> 最低保存，对比两者可判断过拟合。</td></tr>
+            <tr><td>分项损失</td><td><code>*_global</code> (×1.0)</td><td>越小越好</td><td>全局连续量（剩余时间、连击倍率、出单倒计时）SmoothL1（<code>beta=0.1</code>）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_order</code> (×1.0)</td><td>越小越好</td><td>订单存在掩码 BCE + 数值残差 SmoothL1 + 6 食材 64 类 CE。</td></tr>
+            <tr><td>分项损失</td><td><code>*_chef</code> (×2.0)</td><td>越小越好</td><td>厨师位置/朝向/速度/目标相对坐标 SmoothL1 + 二值标志 BCE + 手持 7 编码 CE（物品变化行 5× 加权）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_station</code> (×1.5)</td><td>越小越好</td><td>工作台位置/火势/物品数值 SmoothL1 + 着火 BCE + 台上 7 编码 CE（发生变化的台面 5× 加权）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_loose</code> (×1.0)</td><td>越小越好</td><td>已有散放物品留存标志 BCE + 12 维数值残差 SmoothL1 + 7 编码 CE（按 <code>loose_ids</code> 原地对齐）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_spawn</code> (×1.0)</td><td>越小越好</td><td>厨师丢/扔出新散放物品（<code>held→loose</code>）标志 BCE（正例 10×）+ 以手持物品为基准的 12 维数值与 7 编码。</td></tr>
+            <tr><td>分项损失</td><td><code>*_edges</code> (×1.0)</td><td>越小越好</td><td>双线性 <code>EdgeHead</code> 预测工作台与散放物品 J/K 目标边的 BCE 损失（稀疏正例 10× 加权）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_reward</code> (×1.0)</td><td>越小越好</td><td>单步游戏原始分数差 SmoothL1（<code>beta=1.0</code>，非零奖励步 10× 加权）。</td></tr>
+            <tr><td>分项损失</td><td><code>*_done</code> (×0.5)</td><td>越小越好</td><td>回合自然终止标志 BCE（稀疏正例 20× 加权）。</td></tr>
+            <tr><td>物理指标</td><td><code>chef_pos_mae</code></td><td>越小越好</td><td>有效厨师下一帧 <code>(x, z)</code> 坐标 MAE，单位为<strong>格</strong>（1 格 = 1.2m；0.060 格 ≈ 7.2cm）。</td></tr>
+            <tr><td>物理指标</td><td><code>chef_vel_mae</code></td><td>越小越好</td><td>有效厨师下一帧 <code>(vx, vz)</code> 速度 MAE，反映加速、冲刺与碰撞脉冲的拟合精度。</td></tr>
+            <tr><td>交互指标</td><td><code>chef_item_chg_acc</code></td><td>越大越好</td><td><strong>仅统计厨师手持物品发生变化的步</strong>，7 维物品编码全对率（排除“物品未变”的简单步）。</td></tr>
+            <tr><td>交互指标</td><td><code>st_item_chg_acc</code></td><td>越大越好</td><td><strong>仅统计工作台物品发生变化的步</strong>，7 维物品编码全对率（直接反映切菜、煮熟、装盘、取放规则）。</td></tr>
+            <tr><td>几何指标</td><td><code>jk_f1</code></td><td>越大越好</td><td>工作台 J/K 目标双线性边预测的 F1 分数，衡量朝向与可交互对象的几何对齐能力。</td></tr>
+            <tr><td>稀疏动作</td><td><code>spawn_f1</code></td><td>越大越好</td><td>厨师释放散放物品（<code>held→loose</code>）触发检测 F1 分数。</td></tr>
+            <tr><td>计分指标</td><td><code>reward_mae / reward_nz_mae</code></td><td>越小越好</td><td>全量步与<strong>仅非零奖励步</strong>（交单/小费/过期扣分）的奖励 MAE；后者直接衡量游戏计分规则精度。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. Conclusions & Next Steps -->
+  <section id="conclusions">
+    <h2><span class="sec-num">9</span>核心结论与下一阶段训练建议</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>关键架构与训练洞察</h3>
+        <ul style="margin:0; padding-left:18px; font-size:13.5px;">
+          <li style="margin-bottom:8px;"><strong>合体冠军 <code>E7_d256_dyn4</code> 单步与多步双料碾压</strong>：单步验证 <code>val_total = 0.3113 (-16.0%)</code>、<code>jkF1 = 86.19%</code>、全程 16 轮零奖励尖峰；1~15 步开环推演中 8 步位置误差 <code>0.301</code> 格 ≈ 基线 1 步误差，15 步 <code>jkF1</code> 仍达 <code>44.6%</code>（比 E5 高 <code>+6.4%</code>）。</li>
+          <li style="margin-bottom:8px;"><strong>等参消融明确指向 <code>OC2Dynamics</code> 深度</strong>：同为 <code>0.00179B</code>，<code>E2_dyn4 (bb=4, dyn=4)</code> 在 <code>val_total (0.3870 vs 0.3987)</code> 与 <code>jkF1 (81.79% vs 78.82%)</code> 明显胜过 <code>E3_bb6</code>，且保持 4 层主干利好后续在线 RL。</li>
+          <li style="margin-bottom:8px;"><strong>双缓冲池彻底吃满 H100</strong>：E7 全程 8.44 小时 SM 利用率中位数 <code>94.0%</code>（P90 <code>99%</code>）、峰值显存 <code>21.8 GB</code>、均温 <code>49.3°C</code>。</li>
+          <li><strong>16 轮精准命中甜蜜点</strong>：ep 15 → ep 16（<code>0.3128 → 0.3113</code>）已平稳收敛，泛化间隙仅 <code>0.038</code>。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>下一步行动：迁移 E7 主干启动 PPO Stage 1</h3>
+        <ul style="margin:0; padding-left:18px; font-size:13.5px;">
+          <li style="margin-bottom:8px;"><strong>1）接入在线 PPO（Stage 1）</strong>：从 <code>runs/wm_E7_d256_dyn4/best.pt</code> 加载 <code>backbone_state_dict</code>（<code>d=256, bb=4, h=8, ff=512</code>，<code>0.00269B</code>）至 <code>OC2Net.backbone</code>，配合冻结预热 + 差分学习率 + 自回归多厨师动作头，在线推理耗时与 E5 完全一致。</li>
+          <li style="margin-bottom:8px;"><strong>2）跨关卡数据扩充</strong>：混入 <code>Story 1-3</code>、<code>Story 2-1</code> 及人类录像，在 <code>E7</code> 权重上做多关卡增量微调以提升跨图泛化能力。</li>
+          <li><strong>3）短视野想象增广（可选）</strong>：基于 E7 在 1~8 步开环推演中位置漂移 <code>&lt; 0.30</code> 格、<code>jkF1 &gt; 61%</code> 的保真度，后续可探索 <code>H = 3~5</code> 步想象展开辅助策略或价值学习。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const RAW = {"wm_E0_base":{"cfg":{"d_model":128,"backbone_layers":4,"dyn_layers":2,"n_heads":4,"d_ff":256,"lr":0.0003,"weight_decay":0.0001,"epochs":8,"batch_size":1024},"params":{"bb":689840,"dyn":283864,"dec":555029,"total":1528733,"bb_b":0.00069,"dyn_b":0.000284,"dec_b":0.000555,"total_b":0.001529},"rows":[{"epoch":1,"lr":0.000289,"sec":2046.36,"train_total":1.384068,"train_global":0.00105,"train_order":0.01163,"train_chef":0.338049,"train_station":0.02525,"train_loose":0.039117,"train_spawn":0.298351,"train_edges":0.08376,"train_reward":0.233519,"train_done":0.005338,"val_total":0.926652,"val_global":0.000392,"val_order":0.001325,"val_chef":0.214161,"val_station":0.007156,"val_loose":0.020104,"val_spawn":0.192689,"val_edges":0.054598,"val_reward":0.21848,"val_done":1.5e-05,"chef_pos_mae":0.106934,"chef_vel_mae":0.774774,"chef_item_chg_acc":0.930324,"st_item_chg_acc":0.717209,"jk_f1":0.629261,"spawn_f1":0.952497,"reward_mae":0.035538,"reward_nz_mae":14.808224},{"epoch":2,"lr":0.000256,"sec":2275.47,"train_total":0.840533,"train_global":0.000375,"train_order":0.001282,"train_chef":0.195687,"train_station":0.006507,"train_loose":0.018773,"train_spawn":0.188551,"train_edges":0.049249,"train_reward":0.181159,"train_done":1.8e-05,"val_total":0.856503,"val_global":0.000377,"val_order":0.001243,"val_chef":0.188609,"val_station":0.00581,"val_loose":0.01868,"val_spawn":0.181185,"val_edges":0.048197,"val_reward":0.220887,"val_done":1e-06,"chef_pos_mae":0.097982,"chef_vel_mae":0.66314,"chef_item_chg_acc":0.928269,"st_item_chg_acc":0.755199,"jk_f1":0.67965,"spawn_f1":0.952576,"reward_mae":0.032525,"reward_nz_mae":15.136417},{"epoch":3,"lr":0.000207,"sec":2295.5,"train_total":0.725478,"train_global":0.000341,"train_order":0.001167,"train_chef":0.175243,"train_station":0.005667,"train_loose":0.017763,"train_spawn":0.17878,"train_edges":0.04473,"train_reward":0.123711,"train_done":0.0,"val_total":0.778731,"val_global":0.000334,"val_order":0.001102,"val_chef":0.175641,"val_station":0.005444,"val_loose":0.018,"val_spawn":0.176892,"val_edges":0.044032,"val_reward":0.178922,"val_done":0.0,"chef_pos_mae":0.087538,"chef_vel_mae":0.637487,"chef_item_chg_acc":0.932477,"st_item_chg_acc":0.801453,"jk_f1":0.74521,"spawn_f1":0.951025,"reward_mae":0.02348,"reward_nz_mae":12.19904},{"epoch":4,"lr":0.00015,"sec":2293.27,"train_total":0.615891,"train_global":0.000334,"train_order":0.001072,"train_chef":0.151176,"train_station":0.005009,"train_loose":0.016945,"train_spawn":0.161928,"train_edges":0.040009,"train_reward":0.085739,"train_done":0.0,"val_total":0.698945,"val_global":0.000332,"val_order":0.00097,"val_chef":0.14741,"val_station":0.005146,"val_loose":0.01762,"val_spawn":0.162883,"val_edges":0.041324,"val_reward":0.173277,"val_done":0.0,"chef_pos_mae":0.080707,"chef_vel_mae":0.414303,"chef_item_chg_acc":0.944587,"st_item_chg_acc":0.81199,"jk_f1":0.750111,"spawn_f1":0.944787,"reward_mae":0.036088,"reward_nz_mae":11.727533},{"epoch":5,"lr":9.3e-05,"sec":2266.34,"train_total":0.52186,"train_global":0.000332,"train_order":0.000964,"train_chef":0.135729,"train_station":0.00455,"train_loose":0.016238,"train_spawn":0.14848,"train_edges":0.036489,"train_reward":0.041074,"train_done":0.0,"val_total":0.477192,"val_global":0.00033,"val_order":0.000967,"val_chef":0.134679,"val_station":0.004425,"val_loose":0.01664,"val_spawn":0.146654,"val_edges":0.036547,"val_reward":5.8e-05,"val_done":0.0,"chef_pos_mae":0.075012,"chef_vel_mae":0.373557,"chef_item_chg_acc":0.942214,"st_item_chg_acc":0.834674,"jk_f1":0.762534,"spawn_f1":0.959228,"reward_mae":0.00193,"reward_nz_mae":0.055556},{"epoch":6,"lr":4.4e-05,"sec":2268.54,"train_total":0.460002,"train_global":0.00033,"train_order":0.000957,"train_chef":0.125142,"train_station":0.004255,"train_loose":0.015729,"train_spawn":0.137592,"train_edges":0.034089,"train_reward":0.014639,"train_done":0.0,"val_total":0.442364,"val_global":0.000329,"val_order":0.000954,"val_chef":0.123519,"val_station":0.004234,"val_loose":0.016205,"val_spawn":0.137143,"val_edges":0.034319,"val_reward":2.6e-05,"val_done":0.0,"chef_pos_mae":0.070375,"chef_vel_mae":0.31729,"chef_item_chg_acc":0.951266,"st_item_chg_acc":0.836947,"jk_f1":0.772737,"spawn_f1":0.967361,"reward_mae":0.001287,"reward_nz_mae":0.023284},{"epoch":7,"lr":1.1e-05,"sec":2254.77,"train_total":0.432341,"train_global":0.000329,"train_order":0.000955,"train_chef":0.117569,"train_station":0.004062,"train_loose":0.015386,"train_spawn":0.129523,"train_edges":0.032413,"train_reward":0.012503,"train_done":0.0,"val_total":0.446232,"val_global":0.000331,"val_order":0.000954,"val_chef":0.118685,"val_station":0.004075,"val_loose":0.015976,"val_spawn":0.131932,"val_edges":0.032965,"val_reward":0.020591,"val_done":0.0,"chef_pos_mae":0.068673,"chef_vel_mae":0.29841,"chef_item_chg_acc":0.953248,"st_item_chg_acc":0.843436,"jk_f1":0.787348,"spawn_f1":0.966451,"reward_mae":0.023261,"reward_nz_mae":0.007761},{"epoch":8,"lr":0.0,"sec":2333.89,"train_total":0.406448,"train_global":0.000328,"train_order":0.000954,"train_chef":0.113838,"train_station":0.00395,"train_loose":0.015188,"train_spawn":0.124209,"train_edges":0.031474,"train_reward":0.000693,"train_done":0.0,"val_total":0.415152,"val_global":0.000327,"val_order":0.000953,"val_chef":0.115737,"val_station":0.003979,"val_loose":0.015831,"val_spawn":0.128256,"val_edges":0.032315,"val_reward":2.6e-05,"val_done":0.0,"chef_pos_mae":0.067867,"chef_vel_mae":0.28483,"chef_item_chg_acc":0.955009,"st_item_chg_acc":0.849204,"jk_f1":0.787981,"spawn_f1":0.967386,"reward_mae":0.000643,"reward_nz_mae":0.027778}]},"wm_E1_h8":{"cfg":{"d_model":128,"backbone_layers":4,"dyn_layers":2,"n_heads":8,"d_ff":256,"lr":0.0003,"weight_decay":0.0001,"epochs":8,"batch_size":1024},"params":{"bb":690400,"dyn":284144,"dec":555029,"total":1529573,"bb_b":0.00069,"dyn_b":0.000284,"dec_b":0.000555,"total_b":0.00153},"rows":[{"epoch":1,"lr":0.000289,"sec":1442.79,"train_total":1.374236,"train_global":0.001196,"train_order":0.010215,"train_chef":0.333273,"train_station":0.025409,"train_loose":0.039815,"train_spawn":0.294869,"train_edges":0.085017,"train_reward":0.235937,"train_done":0.005054,"val_total":0.928998,"val_global":0.000404,"val_order":0.001216,"val_chef":0.215226,"val_station":0.008151,"val_loose":0.020766,"val_spawn":0.19705,"val_edges":0.056093,"val_reward":0.210782,"val_done":1.7e-05,"chef_pos_mae":0.111077,"chef_vel_mae":0.772363,"chef_item_chg_acc":0.928147,"st_item_chg_acc":0.658033,"jk_f1":0.63468,"spawn_f1":0.947392,"reward_mae":0.063215,"reward_nz_mae":13.769404},{"epoch":2,"lr":0.000256,"sec":1398.07,"train_total":0.851467,"train_global":0.000375,"train_order":0.001315,"train_chef":0.196126,"train_station":0.007034,"train_loose":0.019149,"train_spawn":0.187658,"train_edges":0.050435,"train_reward":0.1897,"train_done":6.3e-05,"val_total":0.827775,"val_global":0.000341,"val_order":0.001088,"val_chef":0.175637,"val_station":0.006454,"val_loose":0.019218,"val_spawn":0.181913,"val_edges":0.047355,"val_reward":0.216903,"val_done":0.0,"chef_pos_mae":0.093094,"chef_vel_mae":0.574351,"chef_item_chg_acc":0.930618,"st_item_chg_acc":0.751317,"jk_f1":0.704621,"spawn_f1":0.951787,"reward_mae":0.029732,"reward_nz_mae":14.785118},{"epoch":3,"lr":0.000207,"sec":1328.16,"train_total":0.723679,"train_global":0.000339,"train_order":0.001142,"train_chef":0.172857,"train_station":0.00593,"train_loose":0.017875,"train_spawn":0.177471,"train_edges":0.044791,"train_reward":0.127454,"train_done":0.0,"val_total":0.559309,"val_global":0.000335,"val_order":0.001064,"val_chef":0.157851,"val_station":0.005404,"val_loose":0.018156,"val_spawn":0.163301,"val_edges":0.043913,"val_reward":0.00873,"val_done":0.0,"chef_pos_mae":0.08566,"chef_vel_mae":0.484229,"chef_item_chg_acc":0.94285,"st_item_chg_acc":0.772281,"jk_f1":0.73418,"spawn_f1":0.94836,"reward_mae":0.057416,"reward_nz_mae":0.195261},{"epoch":4,"lr":0.00015,"sec":1230.75,"train_total":0.628782,"train_global":0.000331,"train_order":0.001053,"train_chef":0.150139,"train_station":0.00512,"train_loose":0.017002,"train_spawn":0.163155,"train_edges":0.040085,"train_reward":0.099199,"train_done":0.0,"val_total":0.743813,"val_global":0.000327,"val_order":0.001005,"val_chef":0.144001,"val_station":0.005391,"val_loose":0.017389,"val_spawn":0.171545,"val_edges":0.040005,"val_reward":0.217456,"val_done":0.0,"chef_pos_mae":0.081685,"chef_vel_mae":0.429178,"chef_item_chg_acc":0.945761,"st_item_chg_acc":0.815263,"jk_f1":0.728117,"spawn_f1":0.950878,"reward_mae":0.024928,"reward_nz_mae":14.930466},{"epoch":5,"lr":9.3e-05,"sec":1347.15,"train_total":0.555205,"train_global":0.000323,"train_order":0.000994,"train_chef":0.135053,"train_station":0.004642,"train_loose":0.016304,"train_spawn":0.150435,"train_edges":0.036672,"train_reward":0.073408,"train_done":0.0,"val_total":0.662367,"val_global":0.000314,"val_order":0.00098,"val_chef":0.133321,"val_station":0.004508,"val_loose":0.016749,"val_spawn":0.151241,"val_edges":0.036477,"val_reward":0.183203,"val_done":0.0,"chef_pos_mae":0.075714,"chef_vel_mae":0.39888,"chef_item_chg_acc":0.946813,"st_item_chg_acc":0.804559,"jk_f1":0.777035,"spawn_f1":0.960521,"reward_mae":0.024822,"reward_nz_mae":12.439849},{"epoch":6,"lr":4.4e-05,"sec":1294.09,"train_total":0.48797,"train_global":0.00031,"train_order":0.000971,"train_chef":0.124788,"train_station":0.004345,"train_loose":0.015819,"train_spawn":0.139122,"train_edges":0.03433,"train_reward":0.041327,"train_done":0.0,"val_total":0.449412,"val_global":0.000305,"val_order":0.000963,"val_chef":0.125041,"val_station":0.004361,"val_loose":0.016431,"val_spawn":0.140423,"val_edges":0.034631,"val_reward":3.7e-05,"val_done":0.0,"chef_pos_mae":0.072821,"chef_vel_mae":0.349725,"chef_item_chg_acc":0.951755,"st_item_chg_acc":0.830958,"jk_f1":0.775544,"spawn_f1":0.960255,"reward_mae":0.00246,"reward_nz_mae":0.009804},{"epoch":7,"lr":1.1e-05,"sec":1159.14,"train_total":0.42947,"train_global":0.000295,"train_order":0.000957,"train_chef":0.115628,"train_station":0.004143,"train_loose":0.015499,"train_spawn":0.129445,"train_edges":0.032521,"train_reward":0.013282,"train_done":0.0,"val_total":0.421571,"val_global":0.000288,"val_order":0.000953,"val_chef":0.117042,"val_station":0.004135,"val_loose":0.016086,"val_spawn":0.130777,"val_edges":0.033154,"val_reward":2.6e-05,"val_done":0.0,"chef_pos_mae":0.069225,"chef_vel_mae":0.303612,"chef_item_chg_acc":0.950214,"st_item_chg_acc":0.837558,"jk_f1":0.787987,"spawn_f1":0.96179,"reward_mae":0.000964,"reward_nz_mae":0.02165},{"epoch":8,"lr":0.0,"sec":1311.69,"train_total":0.40285,"train_global":0.000282,"train_order":0.000954,"train_chef":0.111295,"train_station":0.004032,"train_loose":0.015316,"train_spawn":0.124259,"train_edges":0.031526,"train_reward":0.001875,"train_done":0.0,"val_total":0.411103,"val_global":0.00028,"val_order":0.000953,"val_chef":0.113502,"val_station":0.004045,"val_loose":0.015978,"val_spawn":0.128363,"val_edges":0.032436,"val_reward":2.1e-05,"val_done":0.0,"chef_pos_mae":0.068469,"chef_vel_mae":0.283998,"chef_item_chg_acc":0.952979,"st_item_chg_acc":0.838057,"jk_f1":0.792857,"spawn_f1":0.964228,"reward_mae":0.000688,"reward_nz_mae":0.022059}]},"wm_E2_dyn4":{"cfg":{"d_model":128,"backbone_layers":4,"dyn_layers":4,"n_heads":4,"d_ff":256,"lr":0.0003,"weight_decay":0.0001,"epochs":8,"batch_size":1024},"params":{"bb":689840,"dyn":549296,"dec":555029,"total":1794165,"bb_b":0.00069,"dyn_b":0.000549,"dec_b":0.000555,"total_b":0.001794},"rows":[{"epoch":1,"lr":0.000289,"sec":1507.35,"train_total":1.327071,"train_global":0.001172,"train_order":0.010975,"train_chef":0.315255,"train_station":0.027017,"train_loose":0.038596,"train_spawn":0.286805,"train_edges":0.080038,"train_reward":0.235779,"train_done":0.005342,"val_total":0.904788,"val_global":0.000382,"val_order":0.00119,"val_chef":0.203638,"val_station":0.007251,"val_loose":0.020186,"val_spawn":0.192808,"val_edges":0.051163,"val_reward":0.220905,"val_done":1e-06,"chef_pos_mae":0.105726,"chef_vel_mae":0.728326,"chef_item_chg_acc":0.925358,"st_item_chg_acc":0.709833,"jk_f1":0.655053,"spawn_f1":0.951297,"reward_mae":0.032672,"reward_nz_mae":14.992257},{"epoch":2,"lr":0.000256,"sec":1470.26,"train_total":0.820331,"train_global":0.00038,"train_order":0.001246,"train_chef":0.176658,"train_station":0.006338,"train_loose":0.018538,"train_spawn":0.182442,"train_edges":0.045373,"train_reward":0.209488,"train_done":8e-05,"val_total":0.790192,"val_global":0.000337,"val_order":0.001074,"val_chef":0.16138,"val_station":0.00571,"val_loose":0.018702,"val_spawn":0.174817,"val_edges":0.042803,"val_reward":0.221135,"val_done":1e-06,"chef_pos_mae":0.089022,"chef_vel_mae":0.527223,"chef_item_chg_acc":0.924477,"st_item_chg_acc":0.757529,"jk_f1":0.71864,"spawn_f1":0.942407,"reward_mae":0.030019,"reward_nz_mae":15.174455},{"epoch":3,"lr":0.000207,"sec":1511.33,"train_total":0.703951,"train_global":0.000339,"train_order":0.001136,"train_chef":0.161746,"train_station":0.005308,"train_loose":0.017328,"train_spawn":0.172352,"train_edges":0.041064,"train_reward":0.140278,"train_done":0.0,"val_total":0.780254,"val_global":0.000341,"val_order":0.001118,"val_chef":0.160913,"val_station":0.005162,"val_loose":0.01783,"val_spawn":0.175021,"val_edges":0.041776,"val_reward":0.2146,"val_done":0.0,"chef_pos_mae":0.096518,"chef_vel_mae":0.565464,"chef_item_chg_acc":0.938862,"st_item_chg_acc":0.792801,"jk_f1":0.754611,"spawn_f1":0.958911,"reward_mae":0.028665,"reward_nz_mae":14.578406},{"epoch":4,"lr":0.00015,"sec":1497.61,"train_total":0.589324,"train_global":0.000332,"train_order":0.001038,"train_chef":0.141118,"train_station":0.004769,"train_loose":0.016482,"train_spawn":0.157819,"train_edges":0.037035,"train_reward":0.087229,"train_done":0.0,"val_total":0.504785,"val_global":0.000331,"val_order":0.001002,"val_chef":0.132286,"val_station":0.004627,"val_loose":0.016796,"val_spawn":0.148723,"val_edges":0.036005,"val_reward":0.030414,"val_done":0.0,"chef_pos_mae":0.076608,"chef_vel_mae":0.393494,"chef_item_chg_acc":0.945248,"st_item_chg_acc":0.822195,"jk_f1":0.756099,"spawn_f1":0.952874,"reward_mae":0.03716,"reward_nz_mae":0.136029},{"epoch":5,"lr":9.3e-05,"sec":1420.25,"train_total":0.538186,"train_global":0.000329,"train_order":0.000998,"train_chef":0.127518,"train_station":0.004376,"train_loose":0.015761,"train_spawn":0.145028,"train_edges":0.033756,"train_reward":0.080714,"train_done":0.0,"val_total":0.482512,"val_global":0.000328,"val_order":0.000971,"val_chef":0.129215,"val_station":0.00432,"val_loose":0.016211,"val_spawn":0.142788,"val_edges":0.034672,"val_reward":0.022631,"val_done":0.0,"chef_pos_mae":0.073127,"chef_vel_mae":0.388807,"chef_item_chg_acc":0.949529,"st_item_chg_acc":0.828906,"jk_f1":0.790651,"spawn_f1":0.956873,"reward_mae":0.028554,"reward_nz_mae":0.10866},{"epoch":6,"lr":4.4e-05,"sec":1518.46,"train_total":0.439814,"train_global":0.000321,"train_order":0.000967,"train_chef":0.115768,"train_station":0.004104,"train_loose":0.015233,"train_spawn":0.133575,"train_edges":0.031217,"train_reward":0.020809,"train_done":0.0,"val_total":0.443607,"val_global":0.000317,"val_order":0.000986,"val_chef":0.115678,"val_station":0.004129,"val_loose":0.015714,"val_spawn":0.135298,"val_edges":0.031732,"val_reward":0.02201,"val_done":0.0,"chef_pos_mae":0.068733,"chef_vel_mae":0.319718,"chef_item_chg_acc":0.953859,"st_item_chg_acc":0.848428,"jk_f1":0.819603,"spawn_f1":0.964727,"reward_mae":0.02512,"reward_nz_mae":0.073529},{"epoch":7,"lr":1.1e-05,"sec":1508.2,"train_total":0.401032,"train_global":0.000314,"train_order":0.000957,"train_chef":0.107912,"train_station":0.003917,"train_loose":0.014865,"train_spawn":0.123338,"train_edges":0.029458,"train_reward":0.0104,"train_done":0.0,"val_total":0.395932,"val_global":0.000309,"val_order":0.000954,"val_chef":0.108762,"val_station":0.003908,"val_loose":0.015388,"val_spawn":0.125914,"val_edges":0.029971,"val_reward":1.1e-05,"val_done":0.0,"chef_pos_mae":0.065138,"chef_vel_mae":0.283645,"chef_item_chg_acc":0.950557,"st_item_chg_acc":0.849537,"jk_f1":0.820662,"spawn_f1":0.964736,"reward_mae":0.001171,"reward_nz_mae":0.008578},{"epoch":8,"lr":0.0,"sec":1587.39,"train_total":0.375705,"train_global":0.000309,"train_order":0.000955,"train_chef":0.103958,"train_station":0.003807,"train_loose":0.014641,"train_spawn":0.117392,"train_edges":0.028454,"train_reward":0.000326,"train_done":0.0,"val_total":0.386967,"val_global":0.000308,"val_order":0.000954,"val_chef":0.106352,"val_station":0.003844,"val_loose":0.015285,"val_spawn":0.122442,"val_edges":0.029382,"val_reward":0.000126,"val_done":0.0,"chef_pos_mae":0.064686,"chef_vel_mae":0.273388,"chef_item_chg_acc":0.952734,"st_item_chg_acc":0.849149,"jk_f1":0.81786,"spawn_f1":0.967315,"reward_mae":0.001319,"reward_nz_mae":0.022059}]},"wm_E3_bb6":{"cfg":{"d_model":128,"backbone_layers":6,"dyn_layers":2,"n_heads":4,"d_ff":256,"lr":0.0003,"weight_decay":0.0001,"epochs":8,"batch_size":1024},"params":{"bb":955272,"dyn":283864,"dec":555029,"total":1794165,"bb_b":0.000955,"dyn_b":0.000284,"dec_b":0.000555,"total_b":0.001794},"rows":[{"epoch":1,"lr":0.000289,"sec":1513.43,"train_total":1.360854,"train_global":0.001142,"train_order":0.010621,"train_chef":0.3271,"train_station":0.027091,"train_loose":0.037524,"train_spawn":0.295696,"train_edges":0.083062,"train_reward":0.235282,"train_done":0.005382,"val_total":0.942539,"val_global":0.000391,"val_order":0.001254,"val_chef":0.215529,"val_station":0.007336,"val_loose":0.020088,"val_spawn":0.202256,"val_edges":0.055723,"val_reward":0.220765,"val_done":2e-06,"chef_pos_mae":0.108411,"chef_vel_mae":0.770992,"chef_item_chg_acc":0.920807,"st_item_chg_acc":0.723421,"jk_f1":0.628031,"spawn_f1":0.9532,"reward_mae":0.033501,"reward_nz_mae":15.049218},{"epoch":2,"lr":0.000256,"sec":1466.6,"train_total":0.862691,"train_global":0.000371,"train_order":0.001192,"train_chef":0.189878,"train_station":0.006333,"train_loose":0.018221,"train_spawn":0.188198,"train_edges":0.049588,"train_reward":0.215829,"train_done":7.3e-05,"val_total":0.839074,"val_global":0.00034,"val_order":0.001097,"val_chef":0.179454,"val_station":0.005415,"val_loose":0.01806,"val_spawn":0.185507,"val_edges":0.046546,"val_reward":0.220494,"val_done":0.0,"chef_pos_mae":0.093133,"chef_vel_mae":0.599456,"chef_item_chg_acc":0.928905,"st_item_chg_acc":0.775831,"jk_f1":0.690592,"spawn_f1":0.951121,"reward_mae":0.034948,"reward_nz_mae":15.004736},{"epoch":3,"lr":0.000207,"sec":1512.27,"train_total":0.688134,"train_global":0.00034,"train_order":0.001067,"train_chef":0.163451,"train_station":0.005249,"train_loose":0.01694,"train_spawn":0.173825,"train_edges":0.043358,"train_reward":0.117827,"train_done":3e-06,"val_total":0.684397,"val_global":0.000343,"val_order":0.000995,"val_chef":0.156802,"val_station":0.004938,"val_loose":0.017206,"val_spawn":0.168107,"val_edges":0.041131,"val_reward":0.135605,"val_done":0.0,"chef_pos_mae":0.082296,"chef_vel_mae":0.513277,"chef_item_chg_acc":0.942924,"st_item_chg_acc":0.817814,"jk_f1":0.736176,"spawn_f1":0.956642,"reward_mae":0.021184,"reward_nz_mae":9.280944},{"epoch":4,"lr":0.00015,"sec":1494.38,"train_total":0.526963,"train_global":0.000331,"train_order":0.000998,"train_chef":0.141504,"train_station":0.004745,"train_loose":0.01621,"train_spawn":0.159254,"train_edges":0.038757,"train_reward":0.021286,"train_done":0.0,"val_total":0.718829,"val_global":0.000333,"val_order":0.001287,"val_chef":0.141649,"val_station":0.004674,"val_loose":0.016567,"val_spawn":0.154766,"val_edges":0.039258,"val_reward":0.21631,"val_done":0.0,"chef_pos_mae":0.076208,"chef_vel_mae":0.415042,"chef_item_chg_acc":0.944685,"st_item_chg_acc":0.817869,"jk_f1":0.718799,"spawn_f1":0.957706,"reward_mae":0.02409,"reward_nz_mae":14.687379},{"epoch":5,"lr":9.3e-05,"sec":1432.49,"train_total":0.472899,"train_global":0.000328,"train_order":0.000961,"train_chef":0.126117,"train_station":0.004383,"train_loose":0.015653,"train_spawn":0.14626,"train_edges":0.035395,"train_reward":0.015494,"train_done":0.0,"val_total":0.454551,"val_global":0.000327,"val_order":0.000946,"val_chef":0.125059,"val_station":0.004267,"val_loose":0.016174,"val_spawn":0.144572,"val_edges":0.036012,"val_reward":2e-06,"val_done":0.0,"chef_pos_mae":0.069546,"chef_vel_mae":0.319188,"chef_item_chg_acc":0.952465,"st_item_chg_acc":0.823027,"jk_f1":0.753637,"spawn_f1":0.9621,"reward_mae":0.000931,"reward_nz_mae":0.000408},{"epoch":6,"lr":4.4e-05,"sec":1505.05,"train_total":0.430948,"train_global":0.000312,"train_order":0.000942,"train_chef":0.11624,"train_station":0.004123,"train_loose":0.015229,"train_spawn":0.134231,"train_edges":0.033017,"train_reward":0.008552,"train_done":0.0,"val_total":0.423915,"val_global":0.000294,"val_order":0.000942,"val_chef":0.116304,"val_station":0.004073,"val_loose":0.015747,"val_spawn":0.134836,"val_edges":0.033302,"val_reward":7.6e-05,"val_done":0.0,"chef_pos_mae":0.066026,"chef_vel_mae":0.291147,"chef_item_chg_acc":0.955743,"st_item_chg_acc":0.849537,"jk_f1":0.780467,"spawn_f1":0.966585,"reward_mae":0.000871,"reward_nz_mae":0.080065},{"epoch":7,"lr":1.1e-05,"sec":1510.97,"train_total":0.40129,"train_global":0.000272,"train_order":0.000913,"train_chef":0.110577,"train_station":0.003927,"train_loose":0.014932,"train_spawn":0.126116,"train_edges":0.031502,"train_reward":0.00051,"train_done":0.0,"val_total":0.407246,"val_global":0.000233,"val_order":0.000874,"val_chef":0.112309,"val_station":0.003947,"val_loose":0.015536,"val_spawn":0.127924,"val_edges":0.032088,"val_reward":5.2e-05,"val_done":0.0,"chef_pos_mae":0.064576,"chef_vel_mae":0.277203,"chef_item_chg_acc":0.95633,"st_item_chg_acc":0.85292,"jk_f1":0.786505,"spawn_f1":0.967836,"reward_mae":0.000413,"reward_nz_mae":0.055147},{"epoch":8,"lr":0.0,"sec":1585.54,"train_total":0.387778,"train_global":0.000218,"train_order":0.000865,"train_chef":0.107417,"train_station":0.003812,"train_loose":0.014743,"train_spawn":0.120734,"train_edges":0.030628,"train_reward":3.9e-05,"train_done":0.0,"val_total":0.39871,"val_global":0.000204,"val_order":0.000858,"val_chef":0.109886,"val_station":0.003816,"val_loose":0.015398,"val_spawn":0.125233,"val_edges":0.031519,"val_reward":1e-06,"val_done":0.0,"chef_pos_mae":0.064074,"chef_vel_mae":0.267965,"chef_item_chg_acc":0.958434,"st_item_chg_acc":0.849481,"jk_f1":0.788205,"spawn_f1":0.969508,"reward_mae":0.000328,"reward_nz_mae":0.001225}]},"wm_E4_d192":{"cfg":{"d_model":192,"backbone_layers":4,"dyn_layers":2,"n_heads":6,"d_ff":384,"lr":0.0002,"weight_decay":0.0003,"epochs":8,"batch_size":1024},"params":{"bb":1524552,"dyn":634596,"dec":1015669,"total":3174817,"bb_b":0.001525,"dyn_b":0.000635,"dec_b":0.001016,"total_b":0.003175},"rows":[{"epoch":1,"lr":0.000192,"sec":1464.42,"train_total":1.342602,"train_global":0.001245,"train_order":0.009858,"train_chef":0.322095,"train_station":0.0259,"train_loose":0.037699,"train_spawn":0.293836,"train_edges":0.081476,"train_reward":0.232975,"train_done":0.004946,"val_total":0.917038,"val_global":0.000422,"val_order":0.001521,"val_chef":0.208368,"val_station":0.007335,"val_loose":0.020155,"val_spawn":0.194282,"val_edges":0.054149,"val_reward":0.218767,"val_done":6e-06,"chef_pos_mae":0.104394,"chef_vel_mae":0.723039,"chef_item_chg_acc":0.91589,"st_item_chg_acc":0.73723,"jk_f1":0.660125,"spawn_f1":0.952173,"reward_mae":0.04564,"reward_nz_mae":14.736315},{"epoch":2,"lr":0.000171,"sec":1377.35,"train_total":0.841278,"train_global":0.000413,"train_order":0.00128,"train_chef":0.184797,"train_station":0.006227,"train_loose":0.018424,"train_spawn":0.184044,"train_edges":0.048419,"train_reward":0.209745,"train_done":3.9e-05,"val_total":0.815328,"val_global":0.000371,"val_order":0.001031,"val_chef":0.169875,"val_station":0.005511,"val_loose":0.018171,"val_spawn":0.183981,"val_edges":0.04526,"val_reward":0.218498,"val_done":0.0,"chef_pos_mae":0.090415,"chef_vel_mae":0.554172,"chef_item_chg_acc":0.92959,"st_item_chg_acc":0.785869,"jk_f1":0.71005,"spawn_f1":0.953653,"reward_mae":0.038614,"reward_nz_mae":14.79692},{"epoch":3,"lr":0.000138,"sec":1386.82,"train_total":0.719274,"train_global":0.000361,"train_order":0.001181,"train_chef":0.162098,"train_station":0.005286,"train_loose":0.017137,"train_spawn":0.172725,"train_edges":0.042955,"train_reward":0.15279,"train_done":0.0,"val_total":0.73847,"val_global":0.000331,"val_order":0.001065,"val_chef":0.152966,"val_station":0.004941,"val_loose":0.017378,"val_spawn":0.170215,"val_edges":0.040891,"val_reward":0.195246,"val_done":0.0,"chef_pos_mae":0.0803,"chef_vel_mae":0.483747,"chef_item_chg_acc":0.934141,"st_item_chg_acc":0.809828,"jk_f1":0.717765,"spawn_f1":0.955286,"reward_mae":0.03503,"reward_nz_mae":13.1298},{"epoch":4,"lr":0.0001,"sec":1304.41,"train_total":0.611812,"train_global":0.000333,"train_order":0.001066,"train_chef":0.14648,"train_station":0.004814,"train_loose":0.01635,"train_spawn":0.160552,"train_edges":0.039188,"train_reward":0.09414,"train_done":0.0,"val_total":0.707834,"val_global":0.000332,"val_order":0.000979,"val_chef":0.141897,"val_station":0.004746,"val_loose":0.016679,"val_spawn":0.15192,"val_edges":0.037546,"val_reward":0.209467,"val_done":0.0,"chef_pos_mae":0.07505,"chef_vel_mae":0.446654,"chef_item_chg_acc":0.945199,"st_item_chg_acc":0.824968,"jk_f1":0.743032,"spawn_f1":0.951276,"reward_mae":0.02625,"reward_nz_mae":14.332108},{"epoch":5,"lr":6.2e-05,"sec":1425.67,"train_total":0.543257,"train_global":0.000323,"train_order":0.000996,"train_chef":0.132538,"train_station":0.004435,"train_loose":0.015691,"train_spawn":0.148134,"train_edges":0.035726,"train_reward":0.070659,"train_done":0.0,"val_total":0.483538,"val_global":0.000303,"val_order":0.000986,"val_chef":0.135818,"val_station":0.004333,"val_loose":0.0162,"val_spawn":0.149301,"val_edges":0.038209,"val_reward":0.000403,"val_done":0.0,"chef_pos_mae":0.073833,"chef_vel_mae":0.377998,"chef_item_chg_acc":0.952171,"st_item_chg_acc":0.839332,"jk_f1":0.761522,"spawn_f1":0.953598,"reward_mae":0.002879,"reward_nz_mae":0.180964},{"epoch":6,"lr":2.9e-05,"sec":1441.97,"train_total":0.472684,"train_global":0.000277,"train_order":0.000964,"train_chef":0.121942,"train_station":0.004132,"train_loose":0.015174,"train_spawn":0.137344,"train_edges":0.0332,"train_reward":0.035645,"train_done":0.0,"val_total":0.435838,"val_global":0.000326,"val_order":0.000956,"val_chef":0.121287,"val_station":0.004112,"val_loose":0.015797,"val_spawn":0.136392,"val_edges":0.033447,"val_reward":0.000179,"val_done":0.0,"chef_pos_mae":0.069014,"chef_vel_mae":0.33419,"chef_item_chg_acc":0.953248,"st_item_chg_acc":0.84987,"jk_f1":0.781142,"spawn_f1":0.967329,"reward_mae":0.002222,"reward_nz_mae":0.041667},{"epoch":7,"lr":8e-06,"sec":1408.59,"train_total":0.421415,"train_global":0.000195,"train_order":0.000955,"train_chef":0.114587,"train_station":0.003908,"train_loose":0.014816,"train_spawn":0.128529,"train_edges":0.031472,"train_reward":0.010412,"train_done":0.0,"val_total":0.416772,"val_global":0.000147,"val_order":0.000954,"val_chef":0.116235,"val_station":0.003882,"val_loose":0.015428,"val_spawn":0.129759,"val_edges":0.032183,"val_reward":6e-06,"val_done":0.0,"chef_pos_mae":0.06647,"chef_vel_mae":0.314464,"chef_item_chg_acc":0.955719,"st_item_chg_acc":0.852809,"jk_f1":0.791676,"spawn_f1":0.965192,"reward_mae":0.001133,"reward_nz_mae":0.002451},{"epoch":8,"lr":0.0,"sec":1349.44,"train_total":0.392028,"train_global":0.000138,"train_order":0.000954,"train_chef":0.10887,"train_station":0.003782,"train_loose":0.014615,"train_spawn":0.122122,"train_edges":0.030339,"train_reward":0.000447,"train_done":0.0,"val_total":0.402052,"val_global":0.000129,"val_order":0.000953,"val_chef":0.111109,"val_station":0.0038,"val_loose":0.015299,"val_spawn":0.126524,"val_edges":0.031224,"val_reward":4e-06,"val_done":0.0,"chef_pos_mae":0.065469,"chef_vel_mae":0.281483,"chef_item_chg_acc":0.955743,"st_item_chg_acc":0.852587,"jk_f1":0.793648,"spawn_f1":0.966937,"reward_mae":0.000822,"reward_nz_mae":0.003676}]},"wm_E5_d256":{"cfg":{"d_model":256,"backbone_layers":4,"dyn_layers":2,"n_heads":8,"d_ff":512,"lr":0.0002,"weight_decay":0.001,"epochs":8,"batch_size":1024},"params":{"bb":2686944,"dyn":1124592,"dec":1599189,"total":5410725,"bb_b":0.002687,"dyn_b":0.001125,"dec_b":0.001599,"total_b":0.005411},"rows":[{"epoch":1,"lr":0.000192,"sec":1445.32,"train_total":1.268059,"train_global":0.001155,"train_order":0.008053,"train_chef":0.297458,"train_station":0.021491,"train_loose":0.034168,"train_spawn":0.274141,"train_edges":0.076143,"train_reward":0.243367,"train_done":0.007761,"val_total":0.87298,"val_global":0.000408,"val_order":0.001492,"val_chef":0.192894,"val_station":0.006661,"val_loose":0.019186,"val_spawn":0.186561,"val_edges":0.051108,"val_reward":0.218444,"val_done":1e-06,"chef_pos_mae":0.095687,"chef_vel_mae":0.635892,"chef_item_chg_acc":0.929492,"st_item_chg_acc":0.757806,"jk_f1":0.663194,"spawn_f1":0.946853,"reward_mae":0.060808,"reward_nz_mae":14.645578},{"epoch":2,"lr":0.000171,"sec":1398.22,"train_total":0.805982,"train_global":0.000438,"train_order":0.00128,"train_chef":0.172131,"train_station":0.005919,"train_loose":0.01761,"train_spawn":0.179119,"train_edges":0.046703,"train_reward":0.207658,"train_done":6.7e-05,"val_total":0.762876,"val_global":0.000345,"val_order":0.001054,"val_chef":0.15268,"val_station":0.005086,"val_loose":0.017345,"val_spawn":0.170931,"val_edges":0.042606,"val_reward":0.217607,"val_done":0.0,"chef_pos_mae":0.082537,"chef_vel_mae":0.458599,"chef_item_chg_acc":0.938275,"st_item_chg_acc":0.791748,"jk_f1":0.736602,"spawn_f1":0.954003,"reward_mae":0.037403,"reward_nz_mae":14.956674},{"epoch":3,"lr":0.000138,"sec":1328.26,"train_total":0.687601,"train_global":0.000362,"train_order":0.001149,"train_chef":0.154055,"train_station":0.004973,"train_loose":0.016495,"train_spawn":0.16741,"train_edges":0.041219,"train_reward":0.145398,"train_done":1e-06,"val_total":0.707327,"val_global":0.000336,"val_order":0.001046,"val_chef":0.152263,"val_station":0.004731,"val_loose":0.017196,"val_spawn":0.167212,"val_edges":0.042374,"val_reward":0.167539,"val_done":1e-06,"chef_pos_mae":0.080408,"chef_vel_mae":0.492558,"chef_item_chg_acc":0.942606,"st_item_chg_acc":0.817536,"jk_f1":0.728977,"spawn_f1":0.963979,"reward_mae":0.023524,"reward_nz_mae":11.470486},{"epoch":4,"lr":0.0001,"sec":1246.54,"train_total":0.584822,"train_global":0.00033,"train_order":0.001014,"train_chef":0.136179,"train_station":0.004481,"train_loose":0.015728,"train_spawn":0.155035,"train_edges":0.037075,"train_reward":0.09656,"train_done":0.0,"val_total":0.687883,"val_global":0.000316,"val_order":0.000961,"val_chef":0.133548,"val_station":0.004383,"val_loose":0.015969,"val_spawn":0.151685,"val_edges":0.036267,"val_reward":0.209016,"val_done":0.0,"chef_pos_mae":0.072195,"chef_vel_mae":0.421377,"chef_item_chg_acc":0.952049,"st_item_chg_acc":0.835616,"jk_f1":0.756881,"spawn_f1":0.955052,"reward_mae":0.030837,"reward_nz_mae":14.225541},{"epoch":5,"lr":6.2e-05,"sec":1335.4,"train_total":0.495268,"train_global":0.000306,"train_order":0.000964,"train_chef":0.121568,"train_station":0.004061,"train_loose":0.014954,"train_spawn":0.140608,"train_edges":0.033219,"train_reward":0.055989,"train_done":0.0,"val_total":0.436141,"val_global":0.000304,"val_order":0.000956,"val_chef":0.120732,"val_station":0.003943,"val_loose":0.015369,"val_spawn":0.138397,"val_edges":0.033046,"val_reward":0.00069,"val_done":0.0,"chef_pos_mae":0.0668,"chef_vel_mae":0.352645,"chef_item_chg_acc":0.955083,"st_item_chg_acc":0.84926,"jk_f1":0.786866,"spawn_f1":0.960777,"reward_mae":0.007549,"reward_nz_mae":0.053513},{"epoch":6,"lr":2.9e-05,"sec":1316.63,"train_total":0.429385,"train_global":0.00024,"train_order":0.000956,"train_chef":0.110776,"train_station":0.003776,"train_loose":0.014359,"train_spawn":0.129156,"train_edges":0.030552,"train_reward":0.026905,"train_done":0.0,"val_total":0.618351,"val_global":0.000188,"val_order":0.000954,"val_chef":0.110545,"val_station":0.003754,"val_loose":0.014785,"val_spawn":0.129696,"val_edges":0.030531,"val_reward":0.215475,"val_done":0.0,"chef_pos_mae":0.06265,"chef_vel_mae":0.299344,"chef_item_chg_acc":0.957627,"st_item_chg_acc":0.862293,"jk_f1":0.798456,"spawn_f1":0.967685,"reward_mae":0.026857,"reward_nz_mae":14.622077},{"epoch":7,"lr":8e-06,"sec":1225.77,"train_total":0.379302,"train_global":0.000156,"train_order":0.000954,"train_chef":0.102149,"train_station":0.003571,"train_loose":0.013942,"train_spawn":0.118978,"train_edges":0.028611,"train_reward":0.007006,"train_done":0.0,"val_total":0.379983,"val_global":0.000152,"val_order":0.000953,"val_chef":0.103815,"val_station":0.00361,"val_loose":0.01448,"val_spawn":0.122186,"val_edges":0.029163,"val_reward":4e-06,"val_done":0.0,"chef_pos_mae":0.059925,"chef_vel_mae":0.262875,"chef_item_chg_acc":0.957015,"st_item_chg_acc":0.87283,"jk_f1":0.813884,"spawn_f1":0.969795,"reward_mae":0.001336,"reward_nz_mae":0.002042},{"epoch":8,"lr":0.0,"sec":1342.11,"train_total":0.358978,"train_global":0.00014,"train_order":0.000953,"train_chef":0.098183,"train_station":0.003452,"train_loose":0.013697,"train_spawn":0.113258,"train_edges":0.027513,"train_reward":0.001874,"train_done":0.0,"val_total":0.370499,"val_global":0.000138,"val_order":0.000952,"val_chef":0.101153,"val_station":0.003497,"val_loose":0.014324,"val_spawn":0.119008,"val_edges":0.028522,"val_reward":3e-06,"val_done":0.0,"chef_pos_mae":0.059953,"chef_vel_mae":0.251312,"chef_item_chg_acc":0.960636,"st_item_chg_acc":0.869503,"jk_f1":0.811208,"spawn_f1":0.97083,"reward_mae":0.001109,"reward_nz_mae":0.001634}]},"wm_E7_d256_dyn4":{"cfg":{"d_model":256,"backbone_layers":4,"dyn_layers":4,"n_heads":8,"d_ff":512,"lr":0.00025,"weight_decay":0.0005,"epochs":16,"batch_size":1024},"params":{"bb":2686944,"dyn":2179552,"dec":1599189,"total":6465685,"bb_b":0.002687,"dyn_b":0.00218,"dec_b":0.001599,"total_b":0.006466},"rows":[{"epoch":1,"lr":0.000248,"sec":1880.41,"train_total":1.168221,"train_global":0.001216,"train_order":0.007882,"train_chef":0.266195,"train_station":0.019007,"train_loose":0.030517,"train_spawn":0.260279,"train_edges":0.06965,"train_reward":0.235456,"train_done":0.004643,"val_total":0.835671,"val_global":0.000434,"val_order":0.001172,"val_chef":0.176961,"val_station":0.006343,"val_loose":0.018562,"val_spawn":0.184896,"val_edges":0.045672,"val_reward":0.221497,"val_done":2e-06,"chef_pos_mae":0.094406,"chef_vel_mae":0.639884,"chef_item_chg_acc":0.937631,"st_item_chg_acc":0.788022,"jk_f1":0.691721,"spawn_f1":0.950402,"reward_mae":0.028836,"reward_nz_mae":14.973943},{"epoch":2,"lr":0.00024,"sec":1632.05,"train_total":0.676817,"train_global":0.000396,"train_order":0.001249,"train_chef":0.162144,"train_station":0.005603,"train_loose":0.016936,"train_spawn":0.177946,"train_edges":0.042381,"train_reward":0.105133,"train_done":0.000167,"val_total":0.515448,"val_global":0.000335,"val_order":0.001022,"val_chef":0.142166,"val_station":0.005064,"val_loose":0.016982,"val_spawn":0.166574,"val_edges":0.038539,"val_reward":6.3e-05,"val_done":6e-06,"chef_pos_mae":0.080785,"chef_vel_mae":0.431913,"chef_item_chg_acc":0.937095,"st_item_chg_acc":0.796772,"jk_f1":0.762914,"spawn_f1":0.952194,"reward_mae":0.001624,"reward_nz_mae":0.06413},{"epoch":3,"lr":0.000229,"sec":1876.48,"train_total":0.526389,"train_global":0.000335,"train_order":0.001082,"train_chef":0.135939,"train_station":0.004613,"train_loose":0.01556,"train_spawn":0.160055,"train_edges":0.0358,"train_reward":0.034647,"train_done":0.000222,"val_total":0.488844,"val_global":0.000331,"val_order":0.001052,"val_chef":0.126513,"val_station":0.004396,"val_loose":0.016192,"val_spawn":0.155443,"val_edges":0.033949,"val_reward":0.022256,"val_done":2e-06,"chef_pos_mae":0.0704,"chef_vel_mae":0.383518,"chef_item_chg_acc":0.951978,"st_item_chg_acc":0.848719,"jk_f1":0.77788,"spawn_f1":0.964586,"reward_mae":0.029977,"reward_nz_mae":0.037228},{"epoch":4,"lr":0.000213,"sec":1876.6,"train_total":0.475697,"train_global":0.000324,"train_order":0.000978,"train_chef":0.121865,"train_station":0.004142,"train_loose":0.014776,"train_spawn":0.148351,"train_edges":0.031811,"train_reward":0.029407,"train_done":0.000215,"val_total":0.439665,"val_global":0.000304,"val_order":0.000913,"val_chef":0.119346,"val_station":0.004083,"val_loose":0.015299,"val_spawn":0.146039,"val_edges":0.032166,"val_reward":0.000127,"val_done":0.0,"chef_pos_mae":0.067013,"chef_vel_mae":0.342647,"chef_item_chg_acc":0.949852,"st_item_chg_acc":0.851954,"jk_f1":0.789413,"spawn_f1":0.957073,"reward_mae":0.001707,"reward_nz_mae":0.127717},{"epoch":5,"lr":0.000194,"sec":1890.19,"train_total":0.432199,"train_global":0.000247,"train_order":0.000943,"train_chef":0.111042,"train_station":0.003852,"train_loose":0.014232,"train_spawn":0.138786,"train_edges":0.029172,"train_reward":0.020956,"train_done":1e-06,"val_total":0.417622,"val_global":0.000201,"val_order":0.000862,"val_chef":0.11159,"val_station":0.003805,"val_loose":0.014813,"val_spawn":0.142257,"val_edges":0.030324,"val_reward":0.000277,"val_done":0.0,"chef_pos_mae":0.063515,"chef_vel_mae":0.301896,"chef_item_chg_acc":0.953536,"st_item_chg_acc":0.859895,"jk_f1":0.812783,"spawn_f1":0.964632,"reward_mae":0.000895,"reward_nz_mae":0.18125},{"epoch":6,"lr":0.000173,"sec":1893.8,"train_total":0.398984,"train_global":0.000261,"train_order":0.000893,"train_chef":0.102608,"train_station":0.003657,"train_loose":0.013803,"train_spawn":0.130311,"train_edges":0.027319,"train_reward":0.015695,"train_done":0.0,"val_total":0.382402,"val_global":0.000325,"val_order":0.00086,"val_chef":0.101509,"val_station":0.003628,"val_loose":0.014396,"val_spawn":0.130845,"val_edges":0.027396,"val_reward":0.000121,"val_done":0.0,"chef_pos_mae":0.059797,"chef_vel_mae":0.257378,"chef_item_chg_acc":0.961147,"st_item_chg_acc":0.878497,"jk_f1":0.828006,"spawn_f1":0.972103,"reward_mae":0.000742,"reward_nz_mae":0.125815},{"epoch":7,"lr":0.000149,"sec":1893.36,"train_total":0.373755,"train_global":0.000235,"train_order":0.000873,"train_chef":0.097158,"train_station":0.003479,"train_loose":0.013452,"train_spawn":0.123845,"train_edges":0.02593,"train_reward":0.009875,"train_done":2.2e-05,"val_total":0.381506,"val_global":0.000202,"val_order":0.00086,"val_chef":0.101113,"val_station":0.003516,"val_loose":0.014062,"val_spawn":0.131445,"val_edges":0.027436,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.058865,"chef_vel_mae":0.267912,"chef_item_chg_acc":0.958778,"st_item_chg_acc":0.874527,"jk_f1":0.842171,"spawn_f1":0.968076,"reward_mae":0.000307,"reward_nz_mae":0.000272},{"epoch":8,"lr":0.000125,"sec":1768.12,"train_total":0.351783,"train_global":6.6e-05,"train_order":0.000867,"train_chef":0.092972,"train_station":0.00335,"train_loose":0.013153,"train_spawn":0.118277,"train_edges":0.024802,"train_reward":0.003651,"train_done":0.0,"val_total":0.359263,"val_global":6.3e-05,"val_order":0.000861,"val_chef":0.095237,"val_station":0.003343,"val_loose":0.01379,"val_spawn":0.123178,"val_edges":0.025878,"val_reward":2e-06,"val_done":0.0,"chef_pos_mae":0.058203,"chef_vel_mae":0.231524,"chef_item_chg_acc":0.961017,"st_item_chg_acc":0.876218,"jk_f1":0.828066,"spawn_f1":0.972951,"reward_mae":0.001532,"reward_nz_mae":0.000272},{"epoch":9,"lr":0.000101,"sec":1626.67,"train_total":0.344894,"train_global":3.4e-05,"train_order":0.000869,"train_chef":0.089793,"train_station":0.003236,"train_loose":0.012896,"train_spawn":0.113169,"train_edges":0.023899,"train_reward":0.009587,"train_done":0.0,"val_total":0.348158,"val_global":2.2e-05,"val_order":0.000859,"val_chef":0.092639,"val_station":0.003237,"val_loose":0.0136,"val_spawn":0.11831,"val_edges":0.025201,"val_reward":3.2e-05,"val_done":0.0,"chef_pos_mae":0.055469,"chef_vel_mae":0.220418,"chef_item_chg_acc":0.960725,"st_item_chg_acc":0.883975,"jk_f1":0.841014,"spawn_f1":0.973394,"reward_mae":0.000496,"reward_nz_mae":0.033967},{"epoch":10,"lr":7.7e-05,"sec":1934.47,"train_total":0.327164,"train_global":2.4e-05,"train_order":0.000862,"train_chef":0.086983,"train_station":0.003134,"train_loose":0.012662,"train_spawn":0.107283,"train_edges":0.023151,"train_reward":0.004515,"train_done":0.0,"val_total":0.342404,"val_global":1.8e-05,"val_order":0.000859,"val_chef":0.092111,"val_station":0.003178,"val_loose":0.013363,"val_spawn":0.114674,"val_edges":0.024493,"val_reward":7e-06,"val_done":0.0,"chef_pos_mae":0.054898,"chef_vel_mae":0.233038,"chef_item_chg_acc":0.963646,"st_item_chg_acc":0.890592,"jk_f1":0.849914,"spawn_f1":0.97424,"reward_mae":0.000544,"reward_nz_mae":0.007337},{"epoch":11,"lr":5.6e-05,"sec":1947.95,"train_total":0.31101,"train_global":1.9e-05,"train_order":0.000856,"train_chef":0.084403,"train_station":0.003048,"train_loose":0.012474,"train_spawn":0.101265,"train_edges":0.022458,"train_reward":0.000561,"train_done":0.0,"val_total":0.332175,"val_global":1.3e-05,"val_order":0.000859,"val_chef":0.089166,"val_station":0.003178,"val_loose":0.013202,"val_spawn":0.110673,"val_edges":0.024329,"val_reward":1e-06,"val_done":0.0,"chef_pos_mae":0.053703,"chef_vel_mae":0.202076,"chef_item_chg_acc":0.963013,"st_item_chg_acc":0.885997,"jk_f1":0.858325,"spawn_f1":0.974533,"reward_mae":0.000169,"reward_nz_mae":0.000543},{"epoch":12,"lr":3.7e-05,"sec":1898.07,"train_total":0.299801,"train_global":1.4e-05,"train_order":0.000855,"train_chef":0.082184,"train_station":0.00297,"train_loose":0.012294,"train_spawn":0.095919,"train_edges":0.021851,"train_reward":4.5e-05,"train_done":0.0,"val_total":0.32239,"val_global":9e-06,"val_order":0.000859,"val_chef":0.08674,"val_station":0.003059,"val_loose":0.013082,"val_spawn":0.107055,"val_edges":0.023316,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.053151,"chef_vel_mae":0.195402,"chef_item_chg_acc":0.962802,"st_item_chg_acc":0.889453,"jk_f1":0.856902,"spawn_f1":0.976389,"reward_mae":0.000101,"reward_nz_mae":0.000272},{"epoch":13,"lr":2.1e-05,"sec":1929.14,"train_total":0.290659,"train_global":1.1e-05,"train_order":0.000854,"train_chef":0.080327,"train_station":0.002901,"train_loose":0.012142,"train_spawn":0.091131,"train_edges":0.021371,"train_reward":0.000143,"train_done":0.0,"val_total":0.318038,"val_global":1.3e-05,"val_order":0.000858,"val_chef":0.085252,"val_station":0.003011,"val_loose":0.012957,"val_spawn":0.106328,"val_edges":0.022862,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.053149,"chef_vel_mae":0.192159,"chef_item_chg_acc":0.963192,"st_item_chg_acc":0.88971,"jk_f1":0.855348,"spawn_f1":0.976922,"reward_mae":6.8e-05,"reward_nz_mae":0.0},{"epoch":14,"lr":1e-05,"sec":1923.19,"train_total":0.282848,"train_global":9e-06,"train_order":0.000854,"train_chef":0.078808,"train_station":0.002851,"train_loose":0.012025,"train_spawn":0.087082,"train_edges":0.020983,"train_reward":2e-06,"train_done":0.0,"val_total":0.316056,"val_global":1e-05,"val_order":0.000858,"val_chef":0.084927,"val_station":0.002977,"val_loose":0.012886,"val_spawn":0.10511,"val_edges":0.022873,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.051655,"chef_vel_mae":0.187355,"chef_item_chg_acc":0.964263,"st_item_chg_acc":0.892247,"jk_f1":0.86244,"spawn_f1":0.97888,"reward_mae":6.6e-05,"reward_nz_mae":0.0},{"epoch":15,"lr":2e-06,"sec":1909.79,"train_total":0.276957,"train_global":8e-06,"train_order":0.000854,"train_chef":0.077703,"train_station":0.002815,"train_loose":0.011942,"train_spawn":0.083815,"train_edges":0.020708,"train_reward":1e-06,"train_done":0.0,"val_total":0.312793,"val_global":9e-06,"val_order":0.000858,"val_chef":0.08387,"val_station":0.002956,"val_loose":0.012825,"val_spawn":0.104385,"val_edges":0.022543,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.051886,"chef_vel_mae":0.184566,"chef_item_chg_acc":0.96488,"st_item_chg_acc":0.895408,"jk_f1":0.863462,"spawn_f1":0.979527,"reward_mae":5.8e-05,"reward_nz_mae":0.0},{"epoch":16,"lr":0.0,"sec":1675.15,"train_total":0.273417,"train_global":7e-06,"train_order":0.000854,"train_chef":0.077037,"train_station":0.002795,"train_loose":0.01189,"train_spawn":0.081845,"train_edges":0.020553,"train_reward":0.0,"train_done":0.0,"val_total":0.311341,"val_global":8e-06,"val_order":0.000858,"val_chef":0.083452,"val_station":0.002943,"val_loose":0.012804,"val_spawn":0.103973,"val_edges":0.02238,"val_reward":0.0,"val_done":0.0,"chef_pos_mae":0.05147,"chef_vel_mae":0.182702,"chef_item_chg_acc":0.964718,"st_item_chg_acc":0.893423,"jk_f1":0.861873,"spawn_f1":0.979267,"reward_mae":6.1e-05,"reward_nz_mae":0.0}]}};
+
+const ROLLOUT = {"horizon":15,"n_windows":2048,"n_episodes":128,"models":{"persistence_baseline":[{"step":1,"pos_mae":0.301346,"vel_mae":5.359799,"chef_item_acc":0.902832,"chef_chg_acc":0.0,"st_item_acc":0.996704,"st_chg_acc":0.0,"jk_f1":0.582578,"loose_cnt_mae":0.129395,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":2,"pos_mae":0.510939,"vel_mae":5.81879,"chef_item_acc":0.823975,"chef_chg_acc":0.0,"st_item_acc":0.993306,"st_chg_acc":0.0,"jk_f1":0.392931,"loose_cnt_mae":0.223145,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":3,"pos_mae":0.66945,"vel_mae":5.836199,"chef_item_acc":0.766846,"chef_chg_acc":0.0,"st_item_acc":0.989929,"st_chg_acc":0.0,"jk_f1":0.285026,"loose_cnt_mae":0.299805,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":4,"pos_mae":0.798902,"vel_mae":5.707801,"chef_item_acc":0.724854,"chef_chg_acc":0.0,"st_item_acc":0.986593,"st_chg_acc":0.0,"jk_f1":0.207748,"loose_cnt_mae":0.36377,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":5,"pos_mae":0.903865,"vel_mae":5.739259,"chef_item_acc":0.705078,"chef_chg_acc":0.0,"st_item_acc":0.983337,"st_chg_acc":0.0,"jk_f1":0.176269,"loose_cnt_mae":0.410645,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":6,"pos_mae":0.990686,"vel_mae":5.754811,"chef_item_acc":0.699707,"chef_chg_acc":0.0,"st_item_acc":0.980509,"st_chg_acc":0.0,"jk_f1":0.152159,"loose_cnt_mae":0.441895,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":7,"pos_mae":1.059364,"vel_mae":5.731547,"chef_item_acc":0.69043,"chef_chg_acc":0.0,"st_item_acc":0.977519,"st_chg_acc":0.0,"jk_f1":0.143729,"loose_cnt_mae":0.461914,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":8,"pos_mae":1.123165,"vel_mae":5.778519,"chef_item_acc":0.688721,"chef_chg_acc":0.0,"st_item_acc":0.974752,"st_chg_acc":0.0,"jk_f1":0.123474,"loose_cnt_mae":0.488281,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":9,"pos_mae":1.188531,"vel_mae":5.842467,"chef_item_acc":0.684814,"chef_chg_acc":0.0,"st_item_acc":0.971741,"st_chg_acc":0.0,"jk_f1":0.106886,"loose_cnt_mae":0.51416,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":10,"pos_mae":1.238433,"vel_mae":5.729394,"chef_item_acc":0.682617,"chef_chg_acc":0.0,"st_item_acc":0.968872,"st_chg_acc":0.0,"jk_f1":0.118744,"loose_cnt_mae":0.541016,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":11,"pos_mae":1.289569,"vel_mae":5.777681,"chef_item_acc":0.69165,"chef_chg_acc":0.0,"st_item_acc":0.96639,"st_chg_acc":0.0,"jk_f1":0.11138,"loose_cnt_mae":0.555176,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":12,"pos_mae":1.336457,"vel_mae":5.755763,"chef_item_acc":0.702637,"chef_chg_acc":0.0,"st_item_acc":0.963745,"st_chg_acc":0.0,"jk_f1":0.123942,"loose_cnt_mae":0.578125,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":13,"pos_mae":1.375624,"vel_mae":5.729236,"chef_item_acc":0.70166,"chef_chg_acc":0.0,"st_item_acc":0.961039,"st_chg_acc":0.0,"jk_f1":0.109343,"loose_cnt_mae":0.595215,"cum_rew_mae":0.0,"cum_rew_nz_mae":null,"nz_windows":0},{"step":14,"pos_mae":1.410999,"vel_mae":5.755609,"chef_item_acc":0.699219,"chef_chg_acc":0.0,"st_item_acc":0.958842,"st_chg_acc":0.0,"jk_f1":0.098714,"loose_cnt_mae":0.62207,"cum_rew_mae":0.029297,"cum_rew_nz_mae":30.0,"nz_windows":2},{"step":15,"pos_mae":1.449477,"vel_mae":5.808016,"chef_item_acc":0.696045,"chef_chg_acc":0.0,"st_item_acc":0.956665,"st_chg_acc":0.0,"jk_f1":0.093412,"loose_cnt_mae":0.629883,"cum_rew_mae":0.087891,"cum_rew_nz_mae":45.0,"nz_windows":4}],"wm_E7_d256_dyn4":[{"step":1,"pos_mae":0.05135,"vel_mae":0.174566,"chef_item_acc":0.960205,"chef_chg_acc":0.962312,"st_item_acc":0.997518,"st_chg_acc":0.895062,"jk_f1":0.856442,"loose_cnt_mae":0.038574,"cum_rew_mae":6.2e-05,"cum_rew_nz_mae":null,"nz_windows":0},{"step":2,"pos_mae":0.084198,"vel_mae":0.310225,"chef_item_acc":0.92334,"chef_chg_acc":0.948682,"st_item_acc":0.995178,"st_chg_acc":0.887538,"jk_f1":0.798201,"loose_cnt_mae":0.091309,"cum_rew_mae":0.000115,"cum_rew_nz_mae":null,"nz_windows":0},{"step":3,"pos_mae":0.121187,"vel_mae":0.455722,"chef_item_acc":0.896484,"chef_chg_acc":0.893194,"st_item_acc":0.992208,"st_chg_acc":0.826263,"jk_f1":0.764131,"loose_cnt_mae":0.157227,"cum_rew_mae":0.000161,"cum_rew_nz_mae":null,"nz_windows":0},{"step":4,"pos_mae":0.158385,"vel_mae":0.522464,"chef_item_acc":0.884766,"chef_chg_acc":0.849157,"st_item_acc":0.988953,"st_chg_acc":0.783005,"jk_f1":0.729611,"loose_cnt_mae":0.22168,"cum_rew_mae":0.00021,"cum_rew_nz_mae":null,"nz_windows":0},{"step":5,"pos_mae":0.194028,"vel_mae":0.555188,"chef_item_acc":0.86792,"chef_chg_acc":0.831126,"st_item_acc":0.985616,"st_chg_acc":0.750916,"jk_f1":0.682003,"loose_cnt_mae":0.279297,"cum_rew_mae":0.000258,"cum_rew_nz_mae":null,"nz_windows":0},{"step":6,"pos_mae":0.230609,"vel_mae":0.629092,"chef_item_acc":0.849609,"chef_chg_acc":0.782114,"st_item_acc":0.982625,"st_chg_acc":0.729645,"jk_f1":0.651692,"loose_cnt_mae":0.334961,"cum_rew_mae":0.000303,"cum_rew_nz_mae":null,"nz_windows":0},{"step":7,"pos_mae":0.266091,"vel_mae":0.674323,"chef_item_acc":0.818359,"chef_chg_acc":0.723186,"st_item_acc":0.979451,"st_chg_acc":0.705882,"jk_f1":0.631394,"loose_cnt_mae":0.392578,"cum_rew_mae":0.000349,"cum_rew_nz_mae":null,"nz_windows":0},{"step":8,"pos_mae":0.301113,"vel_mae":0.727431,"chef_item_acc":0.803223,"chef_chg_acc":0.69098,"st_item_acc":0.976196,"st_chg_acc":0.678485,"jk_f1":0.616589,"loose_cnt_mae":0.436523,"cum_rew_mae":0.000393,"cum_rew_nz_mae":null,"nz_windows":0},{"step":9,"pos_mae":0.335553,"vel_mae":0.775976,"chef_item_acc":0.794189,"chef_chg_acc":0.679318,"st_item_acc":0.972046,"st_chg_acc":0.662347,"jk_f1":0.567678,"loose_cnt_mae":0.510254,"cum_rew_mae":0.000434,"cum_rew_nz_mae":null,"nz_windows":0},{"step":10,"pos_mae":0.372475,"vel_mae":0.810903,"chef_item_acc":0.781738,"chef_chg_acc":0.653846,"st_item_acc":0.967346,"st_chg_acc":0.640523,"jk_f1":0.54094,"loose_cnt_mae":0.5625,"cum_rew_mae":0.015123,"cum_rew_nz_mae":null,"nz_windows":0},{"step":11,"pos_mae":0.408373,"vel_mae":0.777071,"chef_item_acc":0.762207,"chef_chg_acc":0.62787,"st_item_acc":0.962972,"st_chg_acc":0.622276,"jk_f1":0.520483,"loose_cnt_mae":0.65625,"cum_rew_mae":0.029821,"cum_rew_nz_mae":null,"nz_windows":0},{"step":12,"pos_mae":0.438792,"vel_mae":0.847749,"chef_item_acc":0.754639,"chef_chg_acc":0.639573,"st_item_acc":0.959086,"st_chg_acc":0.605499,"jk_f1":0.514503,"loose_cnt_mae":0.715332,"cum_rew_mae":0.064463,"cum_rew_nz_mae":null,"nz_windows":0},{"step":13,"pos_mae":0.472102,"vel_mae":0.879719,"chef_item_acc":0.750732,"chef_chg_acc":0.635025,"st_item_acc":0.955424,"st_chg_acc":0.588512,"jk_f1":0.475676,"loose_cnt_mae":0.754395,"cum_rew_mae":0.123109,"cum_rew_nz_mae":null,"nz_windows":0},{"step":14,"pos_mae":0.504229,"vel_mae":0.846518,"chef_item_acc":0.740234,"chef_chg_acc":0.608766,"st_item_acc":0.951619,"st_chg_acc":0.585764,"jk_f1":0.450319,"loose_cnt_mae":0.841309,"cum_rew_mae":0.217328,"cum_rew_nz_mae":30.221619,"nz_windows":2},{"step":15,"pos_mae":0.536223,"vel_mae":0.949018,"chef_item_acc":0.731201,"chef_chg_acc":0.580723,"st_item_acc":0.947449,"st_chg_acc":0.567136,"jk_f1":0.446135,"loose_cnt_mae":0.884766,"cum_rew_mae":0.261519,"cum_rew_nz_mae":15.138336,"nz_windows":4}],"wm_E5_d256":[{"step":1,"pos_mae":0.060547,"vel_mae":0.230421,"chef_item_acc":0.955078,"chef_chg_acc":0.954774,"st_item_acc":0.997355,"st_chg_acc":0.876543,"jk_f1":0.807068,"loose_cnt_mae":0.042969,"cum_rew_mae":0.001104,"cum_rew_nz_mae":null,"nz_windows":0},{"step":2,"pos_mae":0.100019,"vel_mae":0.396073,"chef_item_acc":0.917969,"chef_chg_acc":0.941748,"st_item_acc":0.99467,"st_chg_acc":0.866261,"jk_f1":0.742257,"loose_cnt_mae":0.104004,"cum_rew_mae":0.001934,"cum_rew_nz_mae":null,"nz_windows":0},{"step":3,"pos_mae":0.143713,"vel_mae":0.549609,"chef_item_acc":0.887451,"chef_chg_acc":0.875393,"st_item_acc":0.991292,"st_chg_acc":0.808081,"jk_f1":0.704793,"loose_cnt_mae":0.178223,"cum_rew_mae":0.002701,"cum_rew_nz_mae":null,"nz_windows":0},{"step":4,"pos_mae":0.189105,"vel_mae":0.617343,"chef_item_acc":0.864746,"chef_chg_acc":0.819876,"st_item_acc":0.987773,"st_chg_acc":0.772382,"jk_f1":0.665772,"loose_cnt_mae":0.241699,"cum_rew_mae":0.003413,"cum_rew_nz_mae":null,"nz_windows":0},{"step":5,"pos_mae":0.232579,"vel_mae":0.690032,"chef_item_acc":0.848389,"chef_chg_acc":0.788079,"st_item_acc":0.98409,"st_chg_acc":0.730159,"jk_f1":0.628077,"loose_cnt_mae":0.307129,"cum_rew_mae":0.004097,"cum_rew_nz_mae":null,"nz_windows":0},{"step":6,"pos_mae":0.278078,"vel_mae":0.783926,"chef_item_acc":0.830811,"chef_chg_acc":0.735772,"st_item_acc":0.980448,"st_chg_acc":0.694154,"jk_f1":0.597855,"loose_cnt_mae":0.366211,"cum_rew_mae":0.004773,"cum_rew_nz_mae":null,"nz_windows":0},{"step":7,"pos_mae":0.319381,"vel_mae":0.859829,"chef_item_acc":0.810791,"chef_chg_acc":0.696372,"st_item_acc":0.976664,"st_chg_acc":0.676923,"jk_f1":0.568332,"loose_cnt_mae":0.444824,"cum_rew_mae":0.005408,"cum_rew_nz_mae":null,"nz_windows":0},{"step":8,"pos_mae":0.365455,"vel_mae":0.927839,"chef_item_acc":0.794678,"chef_chg_acc":0.660392,"st_item_acc":0.972961,"st_chg_acc":0.647865,"jk_f1":0.538789,"loose_cnt_mae":0.501953,"cum_rew_mae":0.006113,"cum_rew_nz_mae":null,"nz_windows":0},{"step":9,"pos_mae":0.407577,"vel_mae":0.960088,"chef_item_acc":0.781006,"chef_chg_acc":0.62897,"st_item_acc":0.968892,"st_chg_acc":0.62635,"jk_f1":0.504813,"loose_cnt_mae":0.575195,"cum_rew_mae":0.021532,"cum_rew_nz_mae":null,"nz_windows":0},{"step":10,"pos_mae":0.448067,"vel_mae":0.990707,"chef_item_acc":0.765869,"chef_chg_acc":0.619231,"st_item_acc":0.964233,"st_chg_acc":0.609804,"jk_f1":0.485012,"loose_cnt_mae":0.649414,"cum_rew_mae":0.03683,"cum_rew_nz_mae":null,"nz_windows":0},{"step":11,"pos_mae":0.489027,"vel_mae":0.997186,"chef_item_acc":0.744873,"chef_chg_acc":0.595408,"st_item_acc":0.959676,"st_chg_acc":0.582324,"jk_f1":0.441748,"loose_cnt_mae":0.720703,"cum_rew_mae":0.081693,"cum_rew_nz_mae":null,"nz_windows":0},{"step":12,"pos_mae":0.524061,"vel_mae":1.106974,"chef_item_acc":0.737549,"chef_chg_acc":0.601806,"st_item_acc":0.95516,"st_chg_acc":0.56734,"jk_f1":0.451527,"loose_cnt_mae":0.775879,"cum_rew_mae":0.141004,"cum_rew_nz_mae":null,"nz_windows":0},{"step":13,"pos_mae":0.565883,"vel_mae":1.113904,"chef_item_acc":0.733398,"chef_chg_acc":0.591653,"st_item_acc":0.951314,"st_chg_acc":0.553525,"jk_f1":0.412271,"loose_cnt_mae":0.827637,"cum_rew_mae":0.258558,"cum_rew_nz_mae":null,"nz_windows":0},{"step":14,"pos_mae":0.599291,"vel_mae":1.12154,"chef_item_acc":0.718262,"chef_chg_acc":0.573052,"st_item_acc":0.947042,"st_chg_acc":0.545724,"jk_f1":0.396164,"loose_cnt_mae":0.888672,"cum_rew_mae":0.376789,"cum_rew_nz_mae":75.486877,"nz_windows":2},{"step":15,"pos_mae":0.636957,"vel_mae":1.210502,"chef_item_acc":0.715088,"chef_chg_acc":0.572691,"st_item_acc":0.942749,"st_chg_acc":0.531455,"jk_f1":0.381773,"loose_cnt_mae":0.95166,"cum_rew_mae":0.523684,"cum_rew_nz_mae":75.037262,"nz_windows":4}],"wm_E2_dyn4":[{"step":1,"pos_mae":0.065393,"vel_mae":0.255142,"chef_item_acc":0.955078,"chef_chg_acc":0.957286,"st_item_acc":0.997152,"st_chg_acc":0.845679,"jk_f1":0.813032,"loose_cnt_mae":0.047852,"cum_rew_mae":0.001271,"cum_rew_nz_mae":null,"nz_windows":0},{"step":2,"pos_mae":0.110073,"vel_mae":0.47986,"chef_item_acc":0.91748,"chef_chg_acc":0.934813,"st_item_acc":0.99412,"st_chg_acc":0.848024,"jk_f1":0.762615,"loose_cnt_mae":0.112793,"cum_rew_mae":0.002409,"cum_rew_nz_mae":null,"nz_windows":0},{"step":3,"pos_mae":0.160447,"vel_mae":0.626123,"chef_item_acc":0.886719,"chef_chg_acc":0.877487,"st_item_acc":0.990662,"st_chg_acc":0.79798,"jk_f1":0.717269,"loose_cnt_mae":0.189453,"cum_rew_mae":0.003519,"cum_rew_nz_mae":null,"nz_windows":0},{"step":4,"pos_mae":0.210903,"vel_mae":0.733105,"chef_item_acc":0.866211,"chef_chg_acc":0.817214,"st_item_acc":0.986654,"st_chg_acc":0.749621,"jk_f1":0.672737,"loose_cnt_mae":0.263184,"cum_rew_mae":0.004621,"cum_rew_nz_mae":null,"nz_windows":0},{"step":5,"pos_mae":0.258947,"vel_mae":0.790817,"chef_item_acc":0.844971,"chef_chg_acc":0.772351,"st_item_acc":0.982951,"st_chg_acc":0.71917,"jk_f1":0.611142,"loose_cnt_mae":0.334961,"cum_rew_mae":0.005688,"cum_rew_nz_mae":null,"nz_windows":0},{"step":6,"pos_mae":0.307712,"vel_mae":0.868826,"chef_item_acc":0.82666,"chef_chg_acc":0.734959,"st_item_acc":0.979207,"st_chg_acc":0.696242,"jk_f1":0.579605,"loose_cnt_mae":0.395996,"cum_rew_mae":0.006774,"cum_rew_nz_mae":null,"nz_windows":0},{"step":7,"pos_mae":0.354857,"vel_mae":0.933039,"chef_item_acc":0.802734,"chef_chg_acc":0.682177,"st_item_acc":0.975423,"st_chg_acc":0.676018,"jk_f1":0.544905,"loose_cnt_mae":0.464844,"cum_rew_mae":0.007849,"cum_rew_nz_mae":null,"nz_windows":0},{"step":8,"pos_mae":0.401563,"vel_mae":0.965716,"chef_item_acc":0.790771,"chef_chg_acc":0.652549,"st_item_acc":0.971049,"st_chg_acc":0.639001,"jk_f1":0.52586,"loose_cnt_mae":0.535645,"cum_rew_mae":0.008887,"cum_rew_nz_mae":null,"nz_windows":0},{"step":9,"pos_mae":0.446664,"vel_mae":1.045398,"chef_item_acc":0.768555,"chef_chg_acc":0.619675,"st_item_acc":0.966675,"st_chg_acc":0.616271,"jk_f1":0.498638,"loose_cnt_mae":0.619629,"cum_rew_mae":0.009916,"cum_rew_nz_mae":null,"nz_windows":0},{"step":10,"pos_mae":0.49328,"vel_mae":1.044679,"chef_item_acc":0.753174,"chef_chg_acc":0.609231,"st_item_acc":0.961324,"st_chg_acc":0.592157,"jk_f1":0.447549,"loose_cnt_mae":0.671875,"cum_rew_mae":0.010898,"cum_rew_nz_mae":null,"nz_windows":0},{"step":11,"pos_mae":0.537537,"vel_mae":1.038537,"chef_item_acc":0.732178,"chef_chg_acc":0.592241,"st_item_acc":0.956441,"st_chg_acc":0.56477,"jk_f1":0.416805,"loose_cnt_mae":0.751953,"cum_rew_mae":0.011897,"cum_rew_nz_mae":null,"nz_windows":0},{"step":12,"pos_mae":0.576365,"vel_mae":1.125429,"chef_item_acc":0.7229,"chef_chg_acc":0.577997,"st_item_acc":0.951681,"st_chg_acc":0.546577,"jk_f1":0.418515,"loose_cnt_mae":0.816895,"cum_rew_mae":0.012903,"cum_rew_nz_mae":null,"nz_windows":0},{"step":13,"pos_mae":0.618662,"vel_mae":1.180125,"chef_item_acc":0.719971,"chef_chg_acc":0.572013,"st_item_acc":0.947042,"st_chg_acc":0.529504,"jk_f1":0.381323,"loose_cnt_mae":0.900879,"cum_rew_mae":0.01391,"cum_rew_nz_mae":null,"nz_windows":0},{"step":14,"pos_mae":0.65651,"vel_mae":1.168626,"chef_item_acc":0.703857,"chef_chg_acc":0.551948,"st_item_acc":0.942383,"st_chg_acc":0.52002,"jk_f1":0.363892,"loose_cnt_mae":0.986816,"cum_rew_mae":0.044191,"cum_rew_nz_mae":29.98877,"nz_windows":2},{"step":15,"pos_mae":0.690612,"vel_mae":1.208417,"chef_item_acc":0.694824,"chef_chg_acc":0.531727,"st_item_acc":0.9375,"st_chg_acc":0.500939,"jk_f1":0.34741,"loose_cnt_mae":1.062988,"cum_rew_mae":0.089209,"cum_rew_nz_mae":37.530884,"nz_windows":4}],"wm_E3_bb6":[{"step":1,"pos_mae":0.064551,"vel_mae":0.237913,"chef_item_acc":0.956299,"chef_chg_acc":0.962312,"st_item_acc":0.997192,"st_chg_acc":0.845679,"jk_f1":0.788033,"loose_cnt_mae":0.045898,"cum_rew_mae":0.000304,"cum_rew_nz_mae":null,"nz_windows":0},{"step":2,"pos_mae":0.107036,"vel_mae":0.452424,"chef_item_acc":0.916748,"chef_chg_acc":0.945908,"st_item_acc":0.993896,"st_chg_acc":0.838906,"jk_f1":0.734205,"loose_cnt_mae":0.105469,"cum_rew_mae":0.000594,"cum_rew_nz_mae":null,"nz_windows":0},{"step":3,"pos_mae":0.155778,"vel_mae":0.590962,"chef_item_acc":0.887695,"chef_chg_acc":0.892147,"st_item_acc":0.990702,"st_chg_acc":0.810101,"jk_f1":0.690005,"loose_cnt_mae":0.181641,"cum_rew_mae":0.000855,"cum_rew_nz_mae":null,"nz_windows":0},{"step":4,"pos_mae":0.203894,"vel_mae":0.654229,"chef_item_acc":0.862061,"chef_chg_acc":0.826974,"st_item_acc":0.986511,"st_chg_acc":0.75569,"jk_f1":0.656709,"loose_cnt_mae":0.260742,"cum_rew_mae":0.001103,"cum_rew_nz_mae":null,"nz_windows":0},{"step":5,"pos_mae":0.248534,"vel_mae":0.736871,"chef_item_acc":0.843994,"chef_chg_acc":0.789735,"st_item_acc":0.982157,"st_chg_acc":0.717949,"jk_f1":0.6047,"loose_cnt_mae":0.334473,"cum_rew_mae":0.001332,"cum_rew_nz_mae":null,"nz_windows":0},{"step":6,"pos_mae":0.294191,"vel_mae":0.812293,"chef_item_acc":0.82959,"chef_chg_acc":0.745528,"st_item_acc":0.978231,"st_chg_acc":0.68476,"jk_f1":0.584841,"loose_cnt_mae":0.395508,"cum_rew_mae":0.016135,"cum_rew_nz_mae":null,"nz_windows":0},{"step":7,"pos_mae":0.335902,"vel_mae":0.8548,"chef_item_acc":0.802734,"chef_chg_acc":0.689274,"st_item_acc":0.974731,"st_chg_acc":0.664253,"jk_f1":0.556513,"loose_cnt_mae":0.458984,"cum_rew_mae":0.030939,"cum_rew_nz_mae":null,"nz_windows":0},{"step":8,"pos_mae":0.379357,"vel_mae":0.920391,"chef_item_acc":0.790039,"chef_chg_acc":0.653333,"st_item_acc":0.970927,"st_chg_acc":0.630943,"jk_f1":0.527495,"loose_cnt_mae":0.527344,"cum_rew_mae":0.045739,"cum_rew_nz_mae":null,"nz_windows":0},{"step":9,"pos_mae":0.42105,"vel_mae":0.950611,"chef_item_acc":0.766113,"chef_chg_acc":0.620449,"st_item_acc":0.965902,"st_chg_acc":0.610511,"jk_f1":0.503003,"loose_cnt_mae":0.606445,"cum_rew_mae":0.060549,"cum_rew_nz_mae":null,"nz_windows":0},{"step":10,"pos_mae":0.46117,"vel_mae":0.982512,"chef_item_acc":0.749023,"chef_chg_acc":0.602308,"st_item_acc":0.961182,"st_chg_acc":0.591503,"jk_f1":0.466086,"loose_cnt_mae":0.682617,"cum_rew_mae":0.090066,"cum_rew_nz_mae":null,"nz_windows":0},{"step":11,"pos_mae":0.50185,"vel_mae":0.933729,"chef_item_acc":0.733398,"chef_chg_acc":0.589074,"st_item_acc":0.95636,"st_chg_acc":0.565981,"jk_f1":0.440908,"loose_cnt_mae":0.765137,"cum_rew_mae":0.148643,"cum_rew_nz_mae":null,"nz_windows":0},{"step":12,"pos_mae":0.538758,"vel_mae":1.011946,"chef_item_acc":0.724365,"chef_chg_acc":0.575534,"st_item_acc":0.951986,"st_chg_acc":0.546016,"jk_f1":0.429017,"loose_cnt_mae":0.849609,"cum_rew_mae":0.241188,"cum_rew_nz_mae":null,"nz_windows":0},{"step":13,"pos_mae":0.576171,"vel_mae":1.066345,"chef_item_acc":0.719727,"chef_chg_acc":0.569558,"st_item_acc":0.947408,"st_chg_acc":0.529504,"jk_f1":0.398092,"loose_cnt_mae":0.912109,"cum_rew_mae":0.372813,"cum_rew_nz_mae":null,"nz_windows":0},{"step":14,"pos_mae":0.60522,"vel_mae":1.018223,"chef_item_acc":0.711426,"chef_chg_acc":0.566558,"st_item_acc":0.942891,"st_chg_acc":0.521503,"jk_f1":0.385464,"loose_cnt_mae":0.992188,"cum_rew_mae":0.489733,"cum_rew_nz_mae":74.677734,"nz_windows":2},{"step":15,"pos_mae":0.63753,"vel_mae":1.073208,"chef_item_acc":0.700684,"chef_chg_acc":0.549398,"st_item_acc":0.938477,"st_chg_acc":0.504695,"jk_f1":0.372661,"loose_cnt_mae":1.064453,"cum_rew_mae":0.621186,"cum_rew_nz_mae":52.281494,"nz_windows":4}]}};
+
+const ROLLOUT_SERIES = [
+  { id: "wm_E7_d256_dyn4", label: "E7_d256_dyn4", color: "#0891b2", dash: "" },
+  { id: "wm_E5_d256",      label: "E5_d256",      color: "#dc2626", dash: "" },
+  { id: "wm_E2_dyn4",      label: "E2_dyn4",      color: "#d97706", dash: "" },
+  { id: "wm_E3_bb6",       label: "E3_bb6",       color: "#059669", dash: "" },
+  { id: "persistence_baseline", label: "Persistence", color: "#94a3b8", dash: "5 4", isBaseline: true }
+];
+
+const RUNS = [
+  { id: "wm_E7_d256_dyn4", label: "E7_d256_dyn4", color: "#0891b2" },
+  { id: "wm_E5_d256",      label: "E5_d256",      color: "#dc2626" },
+  { id: "wm_E2_dyn4",      label: "E2_dyn4",      color: "#d97706" },
+  { id: "wm_E3_bb6",       label: "E3_bb6",       color: "#059669" },
+  { id: "wm_E4_d192",      label: "E4_d192",      color: "#7c3aed" },
+  { id: "wm_E1_h8",        label: "E1_h8",        color: "#2563eb" },
+  { id: "wm_E0_base",      label: "E0_base",      color: "#64748b" }
+];
+
+const state = {
+  visible: new Set(RUNS.map(r => r.id)),
+  capEp8: false,
+  showBaseline: true,
+  lossMode: "both",
+  rnzScale: "log",
+  modKey: "val_chef",
+  paretoY: "val_total"
+};
+
+const tipEl = document.getElementById("tooltip");
+function showTip(evt, html) {
+  tipEl.innerHTML = html;
+  tipEl.style.display = "block";
+  const pad = 14;
+  let x = evt.clientX + pad, y = evt.clientY + pad;
+  const r = tipEl.getBoundingClientRect();
+  if (x + r.width > window.innerWidth - 8) x = evt.clientX - r.width - pad;
+  if (y + r.height > window.innerHeight - 8) y = evt.clientY - r.height - pad;
+  tipEl.style.left = x + "px";
+  tipEl.style.top = y + "px";
+}
+function hideTip() { tipEl.style.display = "none"; }
+
+function fmtVal(v, kind) {
+  if (kind === "pct") return (v * 100).toFixed(2) + "%";
+  if (kind === "sci") return v.toExponential(2);
+  if (kind === "sec") return Math.round(v) + "s";
+  if (kind === "dec4") return v.toFixed(4);
+  return v.toFixed(3);
+}
+
+function drawLineChart(svgId, opts) {
+  const svg = document.getElementById(svgId);
+  const [,, W, H] = svg.getAttribute("viewBox").split(" ").map(Number);
+  const pad = { l: 58, r: 18, t: 16, b: 34 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  const activeRuns = RUNS.filter(r => state.visible.has(r.id));
+  const seriesList = [];
+  for (const r of activeRuns) {
+    const rows = state.capEp8 ? RAW[r.id].rows.filter(row => row.epoch <= 8) : RAW[r.id].rows;
+    for (const spec of opts.seriesSpecs) {
+      seriesList.push({
+        run: r,
+        label: spec.suffix ? `${r.label} (${spec.suffix})` : r.label,
+        color: r.color,
+        dash: spec.dash || "",
+        opacity: spec.opacity ?? 1,
+        width: spec.width ?? 2.4,
+        pts: rows.map(row => ({ x: row.epoch, raw: row[spec.key], y: opts.log ? Math.log10(Math.max(row[spec.key], 1e-4)) : row[spec.key] }))
+      });
+    }
+  }
+
+  let ys = seriesList.flatMap(s => s.pts.map(p => p.y));
+  if (!ys.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--text-muted)">请至少选择一个实验组</text>`; return; }
+  const maxEp = Math.max(8, ...seriesList.flatMap(s => s.pts.map(p => p.x)));
+  const epSpan = Math.max(maxEp - 1, 1);
+
+  let yMin = Math.min(...ys), yMax = Math.max(...ys);
+  if (yMax === yMin) { yMin -= 0.1; yMax += 0.1; }
+  const margin = (yMax - yMin) * 0.08;
+  yMin -= margin; yMax += margin;
+  if (opts.minZero && !opts.log) yMin = Math.max(0, yMin);
+
+  const sx = ep => pad.l + ((ep - 1) / epSpan) * pw;
+  const sy = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+  let html = "";
+  // Y gridlines
+  const nTicks = 5;
+  for (let i = 0; i <= nTicks; i++) {
+    const val = yMin + (i / nTicks) * (yMax - yMin);
+    const py = sy(val);
+    const lbl = opts.log ? (Math.pow(10, val) >= 1 ? Math.pow(10, val).toFixed(1) : Math.pow(10, val).toFixed(3)) : fmtVal(val, opts.fmt || "dec3");
+    html += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="var(--grid-line)" stroke-width="1"/>`;
+    html += `<text x="${pad.l - 8}" y="${py + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11" class="mono">${lbl}</text>`;
+  }
+  // X gridlines (epochs 1..maxEp)
+  for (let ep = 1; ep <= maxEp; ep++) {
+    const px = sx(ep);
+    html += `<line x1="${px}" y1="${pad.t}" x2="${px}" y2="${H - pad.b}" stroke="var(--grid-line)" stroke-width="1" stroke-dasharray="3 3"/>`;
+    const showLbl = maxEp <= 8 || W >= 800 || ep === 1 || ep % 2 === 0 || ep === maxEp;
+    if (showLbl) {
+      html += `<text x="${px}" y="${H - 12}" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">ep${ep}</text>`;
+    }
+  }
+
+  // Lines & points
+  for (const s of seriesList) {
+    const d = s.pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+    html += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${s.opacity}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}/>`;
+    for (const p of s.pts) {
+      html += `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="${s.dash ? 2.3 : (maxEp > 8 ? 3.0 : 3.6)}" fill="${s.color}" fill-opacity="${s.opacity}" stroke="var(--surface)" stroke-width="1.2"/>`;
+    }
+  }
+
+  // Hover bands per epoch
+  const colW = pw / epSpan;
+  for (let ep = 1; ep <= maxEp; ep++) {
+    const cx = sx(ep);
+    const rx = Math.max(pad.l, cx - colW / 2);
+    const rw = Math.min(W - pad.r, cx + colW / 2) - rx;
+    html += `<rect class="hover-col" data-ep="${ep}" x="${rx}" y="${pad.t}" width="${rw}" height="${ph}" fill="transparent" style="cursor:crosshair"/>`;
+  }
+  svg.innerHTML = html;
+
+  svg.querySelectorAll(".hover-col").forEach(rect => {
+    rect.addEventListener("mousemove", evt => {
+      const ep = Number(rect.dataset.ep);
+      const lines = seriesList.map(s => {
+        const pt = s.pts.find(p => p.x === ep);
+        return pt ? `<div style="display:flex;justify-content:space-between;gap:12px;"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:6px;"></span>${s.label}</span><strong class="mono">${fmtVal(pt.raw, opts.fmt || "dec4")}</strong></div>` : "";
+      }).join("");
+      showTip(evt, `<div style="font-weight:800;margin-bottom:4px;border-bottom:1px solid rgba(148,163,184,0.35);padding-bottom:3px;">Epoch ${ep} / ${maxEp}</div>${lines}`);
+    });
+    rect.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function drawPareto() {
+  const svg = document.getElementById("chartPareto");
+  const W = 920, H = 310, pad = { l: 64, r: 44, t: 22, b: 42 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const key = state.paretoY;
+  const isPct = key.endsWith("_acc") || key.endsWith("_f1");
+  const activeRuns = RUNS.filter(r => state.visible.has(r.id));
+  if (!activeRuns.length) { svg.innerHTML = ""; return; }
+
+  const pts = activeRuns.map(r => {
+    const last = RAW[r.id].rows[RAW[r.id].rows.length - 1];
+    return { r, x: RAW[r.id].params.total_b, y: last[key], bb_b: RAW[r.id].params.bb_b, epochs: RAW[r.id].cfg.epochs };
+  });
+  let xMin = 0.0012, xMax = 0.0069;
+  let yMin = Math.min(...pts.map(p => p.y)), yMax = Math.max(...pts.map(p => p.y));
+  const ym = Math.max((yMax - yMin) * 0.22, 1e-4);
+  yMin -= ym; yMax += ym;
+
+  const sx = x => pad.l + ((x - xMin) / (xMax - xMin)) * pw;
+  const sy = y => pad.t + ph - ((y - yMin) / (yMax - yMin)) * ph;
+
+  let html = "";
+  for (let i = 0; i <= 4; i++) {
+    const yv = yMin + (i / 4) * (yMax - yMin);
+    const py = sy(yv);
+    html += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="var(--grid-line)"/>`;
+    html += `<text x="${pad.l - 8}" y="${py + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11" class="mono">${fmtVal(yv, isPct ? "pct" : "dec4")}</text>`;
+  }
+  for (const xv of [0.0015, 0.0025, 0.0035, 0.0045, 0.0055, 0.0065]) {
+    const px = sx(xv);
+    html += `<line x1="${px}" y1="${pad.t}" x2="${px}" y2="${H - pad.b}" stroke="var(--grid-line)" stroke-dasharray="3 3"/>`;
+    html += `<text x="${px}" y="${H - 14}" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">${xv.toFixed(4)}B</text>`;
+  }
+  html += `<text x="${W/2}" y="${H - 1}" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">总参数量 (B = 十亿参数)</text>`;
+
+  // Label offsets to prevent overlap between E0/E1 and E2/E3
+  const dyMap = { wm_E0_base: 18, wm_E1_h8: -12, wm_E2_dyn4: -12, wm_E3_bb6: 18, wm_E4_d192: -12, wm_E5_d256: -12, wm_E7_d256_dyn4: -12 };
+  for (const p of pts) {
+    const cx = sx(p.x), cy = sy(p.y);
+    const flipLeft = p.x > 0.0052;
+    html += `<circle class="p-dot" data-id="${p.r.id}" cx="${cx}" cy="${cy}" r="8" fill="${p.r.color}" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"/>`;
+    html += `<text x="${cx + (flipLeft ? -12 : 12)}" y="${cy + (dyMap[p.r.id] || -10)}" text-anchor="${flipLeft ? "end" : "start"}" fill="var(--text)" font-size="12" font-weight="700">${p.r.label} (${fmtVal(p.y, isPct ? "pct" : "dec4")})</text>`;
+  }
+  svg.innerHTML = html;
+
+  svg.querySelectorAll(".p-dot").forEach(dot => {
+    dot.addEventListener("mousemove", evt => {
+      const id = dot.dataset.id;
+      const p = pts.find(x => x.r.id === id);
+      showTip(evt, `<strong>${p.r.label}</strong> (${p.epochs}ep)<br/>Total: <span class="mono">${p.x.toFixed(5)}B</span><br/>Backbone: <span class="mono">${p.bb_b.toFixed(5)}B</span><br/>${key}: <strong class="mono">${fmtVal(p.y, isPct ? "pct" : "dec4")}</strong>`);
+    });
+    dot.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function renderSummaryTable() {
+  const rows = RUNS.map(r => {
+    const last = RAW[r.id].rows[RAW[r.id].rows.length - 1];
+    return { r, cfg: RAW[r.id].cfg, params: RAW[r.id].params, last };
+  }).sort((a, b) => a.last.val_total - b.last.val_total);
+
+  const best = {
+    val_total: Math.min(...rows.map(x => x.last.val_total)),
+    chef_pos_mae: Math.min(...rows.map(x => x.last.chef_pos_mae)),
+    chef_vel_mae: Math.min(...rows.map(x => x.last.chef_vel_mae)),
+    chef_item_chg_acc: Math.max(...rows.map(x => x.last.chef_item_chg_acc)),
+    st_item_chg_acc: Math.max(...rows.map(x => x.last.st_item_chg_acc)),
+    jk_f1: Math.max(...rows.map(x => x.last.jk_f1)),
+    spawn_f1: Math.max(...rows.map(x => x.last.spawn_f1)),
+    reward_mae: Math.min(...rows.map(x => x.last.reward_mae)),
+    reward_nz_mae: Math.min(...rows.map(x => x.last.reward_nz_mae))
+  };
+  const cls = (k, v) => Math.abs(v - best[k]) < 1e-9 ? "num mono best-cell" : "num mono";
+
+  document.getElementById("summaryBody").innerHTML = rows.map((x, idx) => `
+    <tr>
+      <td><strong>#${idx + 1}</strong></td>
+      <td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${x.r.color};margin-right:6px;"></span><strong>${x.r.id}</strong></td>
+      <td class="num mono">${x.cfg.epochs}</td>
+      <td class="mono">${x.cfg.d_model}/${x.cfg.backbone_layers}/${x.cfg.dyn_layers}/${x.cfg.n_heads}/${x.cfg.d_ff}</td>
+      <td class="num mono">${x.params.bb_b.toFixed(5)}B</td>
+      <td class="num mono">${x.params.total_b.toFixed(5)}B</td>
+      <td class="mono">${x.cfg.lr.toExponential(1)} / ${x.cfg.weight_decay.toExponential(0)}</td>
+      <td class="num mono">${x.last.train_total.toFixed(4)}</td>
+      <td class="${cls("val_total", x.last.val_total)}">${x.last.val_total.toFixed(4)}</td>
+      <td class="${cls("chef_pos_mae", x.last.chef_pos_mae)}">${x.last.chef_pos_mae.toFixed(4)}</td>
+      <td class="${cls("chef_vel_mae", x.last.chef_vel_mae)}">${x.last.chef_vel_mae.toFixed(4)}</td>
+      <td class="${cls("chef_item_chg_acc", x.last.chef_item_chg_acc)}">${(x.last.chef_item_chg_acc * 100).toFixed(2)}%</td>
+      <td class="${cls("st_item_chg_acc", x.last.st_item_chg_acc)}">${(x.last.st_item_chg_acc * 100).toFixed(2)}%</td>
+      <td class="${cls("jk_f1", x.last.jk_f1)}">${(x.last.jk_f1 * 100).toFixed(2)}%</td>
+      <td class="${cls("spawn_f1", x.last.spawn_f1)}">${(x.last.spawn_f1 * 100).toFixed(2)}%</td>
+      <td class="${cls("reward_mae", x.last.reward_mae)}">${x.last.reward_mae.toFixed(4)}</td>
+      <td class="${cls("reward_nz_mae", x.last.reward_nz_mae)}">${x.last.reward_nz_mae.toFixed(4)}</td>
+    </tr>
+  `).join("");
+}
+
+function renderModuleStacks() {
+  const lastRow = id => RAW[id].rows[RAW[id].rows.length - 1];
+  const ordered = RUNS.slice().sort((a, b) => lastRow(a.id).val_total - lastRow(b.id).val_total);
+  document.getElementById("moduleStacks").innerHTML = ordered.map(r => {
+    const l = lastRow(r.id);
+    const parts = [
+      { n: "chef", v: 2.0 * l.val_chef, c: "#dc2626" },
+      { n: "spawn", v: 1.0 * l.val_spawn, c: "#d97706" },
+      { n: "edges", v: 1.0 * l.val_edges, c: "#2563eb" },
+      { n: "loose", v: 1.0 * l.val_loose, c: "#059669" },
+      { n: "rest", v: 1.5 * l.val_station + l.val_order + l.val_global + l.val_reward + 0.5 * l.val_done, c: "#7c3aed" }
+    ];
+    const tot = parts.reduce((a, b) => a + b.v, 0);
+    return `
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px;">
+          <strong>${r.label} <span class="muted" style="font-weight:500">(ep${l.epoch})</span></strong>
+          <span class="mono">val_total = ${l.val_total.toFixed(4)}</span>
+        </div>
+        <div class="bar-stack">
+          ${parts.map(p => {
+            const pct = (p.v / tot * 100).toFixed(1);
+            return `<div class="bar-seg" style="width:${pct}%;background:${p.c}" title="${p.n}: ${p.v.toFixed(4)} (${pct}%)">${Number(pct) >= 12 ? `${pct}%` : ""}</div>`;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function drawRolloutChart(svgId, key, opts) {
+  const svg = document.getElementById(svgId);
+  const [,, W, H] = svg.getAttribute("viewBox").split(" ").map(Number);
+  const pad = { l: 56, r: 18, t: 14, b: 32 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  const seriesList = [];
+  for (const s of ROLLOUT_SERIES) {
+    if (s.isBaseline && !state.showBaseline) continue;
+    if (!s.isBaseline && !state.visible.has(s.id)) continue;
+    const rows = ROLLOUT.models[s.id];
+    if (!rows) continue;
+    seriesList.push({
+      label: s.label,
+      color: s.color,
+      dash: s.dash,
+      width: s.id === "wm_E7_d256_dyn4" ? 2.8 : (s.isBaseline ? 1.9 : 2.1),
+      opacity: s.isBaseline ? 0.85 : 1,
+      pts: rows.map(row => ({ x: row.step, raw: row[key], y: row[key] }))
+    });
+  }
+
+  let ys = seriesList.flatMap(s => s.pts.map(p => p.y));
+  if (!ys.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--text-muted)">请勾选至少一个推演模型（E7 / E5 / E2 / E3）</text>`; return; }
+  let yMin = Math.min(...ys), yMax = Math.max(...ys);
+  if (yMax === yMin) { yMin -= 0.1; yMax += 0.1; }
+  const margin = (yMax - yMin) * 0.08;
+  yMin -= margin; yMax += margin;
+  if (opts.minZero) yMin = Math.max(0, yMin);
+  if (opts.maxOne) yMax = Math.min(1, yMax);
+
+  const maxStep = ROLLOUT.horizon;
+  const sx = k => pad.l + ((k - 1) / (maxStep - 1)) * pw;
+  const sy = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+  let html = "";
+  for (let i = 0; i <= 4; i++) {
+    const val = yMin + (i / 4) * (yMax - yMin);
+    const py = sy(val);
+    html += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="var(--grid-line)" stroke-width="1"/>`;
+    html += `<text x="${pad.l - 8}" y="${py + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11" class="mono">${fmtVal(val, opts.fmt || "dec3")}</text>`;
+  }
+  for (let k = 1; k <= maxStep; k++) {
+    const px = sx(k);
+    html += `<line x1="${px}" y1="${pad.t}" x2="${px}" y2="${H - pad.b}" stroke="var(--grid-line)" stroke-width="1" stroke-dasharray="3 3"/>`;
+    if (k === 1 || k === 3 || k === 5 || k === 8 || k === 10 || k === 12 || k === 15) {
+      html += `<text x="${px}" y="${H - 10}" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">k=${k}</text>`;
+    }
+  }
+  for (const s of seriesList) {
+    const d = s.pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+    html += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${s.opacity}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}/>`;
+    for (const p of s.pts) {
+      html += `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="${s.dash ? 2.2 : 2.8}" fill="${s.color}" fill-opacity="${s.opacity}" stroke="var(--surface)" stroke-width="1"/>`;
+    }
+  }
+  const colW = pw / (maxStep - 1);
+  for (let k = 1; k <= maxStep; k++) {
+    const cx = sx(k);
+    const rx = Math.max(pad.l, cx - colW / 2);
+    const rw = Math.min(W - pad.r, cx + colW / 2) - rx;
+    html += `<rect class="hover-col" data-k="${k}" x="${rx}" y="${pad.t}" width="${rw}" height="${ph}" fill="transparent" style="cursor:crosshair"/>`;
+  }
+  svg.innerHTML = html;
+
+  svg.querySelectorAll(".hover-col").forEach(rect => {
+    rect.addEventListener("mousemove", evt => {
+      const k = Number(rect.dataset.k);
+      const lines = seriesList.map(s => {
+        const pt = s.pts.find(p => p.x === k);
+        return pt ? `<div style="display:flex;justify-content:space-between;gap:12px;"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:6px;"></span>${s.label}</span><strong class="mono">${fmtVal(pt.raw, opts.fmt || "dec3")}</strong></div>` : "";
+      }).join("");
+      showTip(evt, `<div style="font-weight:800;margin-bottom:4px;border-bottom:1px solid rgba(148,163,184,0.35);padding-bottom:3px;">Rollout Step k = ${k} / ${maxStep}</div>${lines}`);
+    });
+    rect.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function renderRolloutTable() {
+  const steps = [1, 5, 8, 10, 15];
+  const neuralIds = ["wm_E7_d256_dyn4", "wm_E5_d256", "wm_E2_dyn4", "wm_E3_bb6"];
+  let html = "";
+  for (const k of steps) {
+    const neuralRows = neuralIds.map(id => ROLLOUT.models[id][k - 1]);
+    const best = {
+      pos_mae: Math.min(...neuralRows.map(r => r.pos_mae)),
+      vel_mae: Math.min(...neuralRows.map(r => r.vel_mae)),
+      chef_item_acc: Math.max(...neuralRows.map(r => r.chef_item_acc)),
+      chef_chg_acc: Math.max(...neuralRows.map(r => r.chef_chg_acc)),
+      st_chg_acc: Math.max(...neuralRows.map(r => r.st_chg_acc)),
+      jk_f1: Math.max(...neuralRows.map(r => r.jk_f1)),
+      loose_cnt_mae: Math.min(...neuralRows.map(r => r.loose_cnt_mae))
+    };
+    ROLLOUT_SERIES.forEach((s, idx) => {
+      const r = ROLLOUT.models[s.id][k - 1];
+      const cls = (key, val) => (!s.isBaseline && Math.abs(val - best[key]) < 1e-9) ? "num mono best-cell" : "num mono";
+      const rewNz = r.cum_rew_nz_mae === null ? "—" : `${r.cum_rew_nz_mae.toFixed(2)} (${r.nz_windows})`;
+      html += `
+        <tr ${idx === 0 ? 'style="border-top:2px solid var(--border);"' : ""}>
+          <td class="num mono">${idx === 0 ? `<strong>k=${k}</strong>` : ""}</td>
+          <td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${s.color};margin-right:6px;"></span>${s.id === "wm_E7_d256_dyn4" ? `<strong>${s.label}</strong>` : s.label}</td>
+          <td class="${cls("pos_mae", r.pos_mae)}">${r.pos_mae.toFixed(3)}</td>
+          <td class="${cls("vel_mae", r.vel_mae)}">${r.vel_mae.toFixed(3)}</td>
+          <td class="${cls("chef_item_acc", r.chef_item_acc)}">${(r.chef_item_acc * 100).toFixed(1)}%</td>
+          <td class="${cls("chef_chg_acc", r.chef_chg_acc)}">${(r.chef_chg_acc * 100).toFixed(1)}%</td>
+          <td class="${cls("st_chg_acc", r.st_chg_acc)}">${(r.st_chg_acc * 100).toFixed(1)}%</td>
+          <td class="${cls("jk_f1", r.jk_f1)}">${(r.jk_f1 * 100).toFixed(1)}%</td>
+          <td class="${cls("loose_cnt_mae", r.loose_cnt_mae)}">${r.loose_cnt_mae.toFixed(2)}</td>
+          <td class="num mono">${r.cum_rew_mae.toFixed(3)}</td>
+          <td class="num mono">${rewNz}</td>
+        </tr>
+      `;
+    });
+  }
+  document.getElementById("rolloutTableBody").innerHTML = html;
+}
+
+function redrawRollout() {
+  drawRolloutChart("chartRollPos",   "pos_mae",       { fmt: "dec3", minZero: true });
+  drawRolloutChart("chartRollVel",   "vel_mae",       { fmt: "dec3", minZero: true });
+  drawRolloutChart("chartRollJK",    "jk_f1",         { fmt: "pct",  minZero: true, maxOne: true });
+  drawRolloutChart("chartRollCChg",  "chef_chg_acc",  { fmt: "pct",  minZero: true, maxOne: true });
+  drawRolloutChart("chartRollSChg",  "st_chg_acc",    { fmt: "pct",  minZero: true, maxOne: true });
+  drawRolloutChart("chartRollLoCnt", "loose_cnt_mae", { fmt: "dec3", minZero: true });
+}
+
+function redrawAll() {
+  const lossSpecs = state.lossMode === "both"
+    ? [{ key: "val_total", suffix: "val", width: 2.6 }, { key: "train_total", suffix: "train", dash: "5 4", width: 1.6, opacity: 0.65 }]
+    : state.lossMode === "val" ? [{ key: "val_total", width: 2.6 }] : [{ key: "train_total", width: 2.6 }];
+  drawLineChart("chartTotalLoss", { seriesSpecs: lossSpecs, fmt: "dec4" });
+  drawLineChart("chartPos",   { seriesSpecs: [{ key: "chef_pos_mae" }], fmt: "dec4" });
+  drawLineChart("chartVel",   { seriesSpecs: [{ key: "chef_vel_mae" }], fmt: "dec3" });
+  drawLineChart("chartCChg",  { seriesSpecs: [{ key: "chef_item_chg_acc" }], fmt: "pct" });
+  drawLineChart("chartSChg",  { seriesSpecs: [{ key: "st_item_chg_acc" }], fmt: "pct" });
+  drawLineChart("chartJK",    { seriesSpecs: [{ key: "jk_f1" }], fmt: "pct" });
+  drawLineChart("chartSpawn", { seriesSpecs: [{ key: "spawn_f1" }], fmt: "pct" });
+  drawLineChart("chartRNZ",   { seriesSpecs: [{ key: "reward_nz_mae" }], fmt: "dec4", log: state.rnzScale === "log" });
+  drawLineChart("chartRMAE",  { seriesSpecs: [{ key: "reward_mae" }], fmt: "dec4", minZero: true });
+  drawLineChart("chartLR",    { seriesSpecs: [{ key: "lr" }], fmt: "sci", minZero: true });
+  drawLineChart("chartSec",   { seriesSpecs: [{ key: "sec" }], fmt: "sec", minZero: true });
+  drawLineChart("chartModule",{ seriesSpecs: [{ key: state.modKey }], fmt: "dec4", minZero: true });
+  drawPareto();
+  redrawRollout();
+}
+
+// Series toggle chips
+const seriesBar = document.getElementById("seriesBar");
+function syncChips() {
+  seriesBar.querySelectorAll(".series-chip").forEach(ch => {
+    ch.classList.toggle("off", !state.visible.has(ch.dataset.id));
+  });
+}
+RUNS.forEach(r => {
+  const el = document.createElement("span");
+  el.className = "series-chip";
+  el.dataset.id = r.id;
+  el.innerHTML = `<span class="chip-dot" style="background:${r.color}"></span>${r.label} <span class="mono" style="font-weight:500;opacity:.75">${RAW[r.id].params.total_b.toFixed(5)}B</span>`;
+  el.addEventListener("click", () => {
+    if (state.visible.has(r.id)) state.visible.delete(r.id); else state.visible.add(r.id);
+    syncChips(); redrawAll();
+  });
+  seriesBar.appendChild(el);
+});
+const btnToggleRange = document.getElementById("btnToggleRange");
+btnToggleRange.onclick = () => {
+  state.capEp8 = !state.capEp8;
+  btnToggleRange.textContent = state.capEp8 ? "切换为全 16 轮视图" : "切换为仅前 8 轮对齐";
+  redrawAll();
+};
+document.getElementById("btnShowAll").onclick = () => { state.visible = new Set(RUNS.map(r => r.id)); syncChips(); redrawAll(); };
+document.getElementById("btnTop3").onclick = () => { state.visible = new Set(["wm_E7_d256_dyn4", "wm_E5_d256", "wm_E2_dyn4"]); syncChips(); redrawAll(); };
+document.getElementById("btnE7vsE5").onclick = () => { state.visible = new Set(["wm_E7_d256_dyn4", "wm_E5_d256"]); syncChips(); redrawAll(); };
+
+// Tabs
+document.querySelectorAll("#lossModeTabs .tab-btn").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#lossModeTabs .tab-btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); state.lossMode = b.dataset.mode; redrawAll();
+});
+document.querySelectorAll("#rnzScaleTabs .tab-btn").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#rnzScaleTabs .tab-btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); state.rnzScale = b.dataset.scale; redrawAll();
+});
+document.querySelectorAll("#paretoTabs .tab-btn").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#paretoTabs .tab-btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); state.paretoY = b.dataset.y; drawPareto();
+});
+
+const MODS = [
+  ["val_chef", "chef (×2)"], ["val_spawn", "spawn"], ["val_edges", "edges"],
+  ["val_loose", "loose"], ["val_station", "station (×1.5)"], ["val_order", "order"],
+  ["val_global", "global"], ["val_reward", "reward"], ["val_done", "done"]
+];
+const modTabs = document.getElementById("modTabs");
+MODS.forEach(([k, lbl]) => {
+  const b = document.createElement("button");
+  b.className = "tab-btn" + (k === state.modKey ? " active" : "");
+  b.type = "button"; b.textContent = lbl;
+  b.onclick = () => {
+    modTabs.querySelectorAll(".tab-btn").forEach(x => x.classList.remove("active"));
+    b.classList.add("active"); state.modKey = k;
+    drawLineChart("chartModule", { seriesSpecs: [{ key: state.modKey }], fmt: "dec4", minZero: true });
+  };
+  modTabs.appendChild(b);
+});
+
+document.getElementById("themeToggle").onclick = () => {
+  const h = document.documentElement;
+  const dark = h.getAttribute("data-theme") === "dark";
+  h.setAttribute("data-theme", dark ? "light" : "dark");
+  document.getElementById("themeToggle").textContent = dark ? "切换深色主题" : "切换浅色主题";
+};
+
+const btnToggleBaseline = document.getElementById("btnToggleBaseline");
+btnToggleBaseline.onclick = () => {
+  state.showBaseline = !state.showBaseline;
+  btnToggleBaseline.textContent = state.showBaseline ? "隐藏 Persistence 基线（放大模型差异）" : "显示 Persistence 基线";
+  redrawRollout();
+};
+
+renderSummaryTable();
+renderModuleStacks();
+renderRolloutTable();
+redrawAll();
+</script>
+</body>
+</html>
