@@ -362,23 +362,14 @@ class OC2WorldModel(nn.Module):
         pred = self.decoder(h_next, obs)
         return pred, h_next
 
-    def compute_loss(
+    def loss_from_pred(
         self,
+        pred: WorldModelPred,
         obs: Mapping[str, Tensor],
-        actions_onehot: Tensor,
         targets: Mapping[str, Tensor],
         cfg: LossConfig = LossConfig(),
-    ) -> tuple[Tensor, dict[str, Tensor], WorldModelPred]:
-        """计算总损失与各模块分项损失。
-
-        targets 需包含：
-        - next_global_nums, next_order_codes/nums/mask, next_chef_codes/nums,
-          next_station_codes/nums（直接取自 O_{t+1}）
-        - loose_stay [B,64], next_loose_codes [B,64,8], next_loose_nums [B,64,20]（按 loose_ids 原地对齐）
-        - spawn_mask [B,4], spawn_codes [B,4,8], spawn_nums [B,4,20]（按 chef_held_ids 对齐）
-        - reward [B], terminated [B]
-        """
-        pred, _ = self(obs, actions_onehot)
+    ) -> tuple[Tensor, dict[str, Tensor]]:
+        """由前向输出 pred 计算总损失与各模块分项损失（便于 DDP 经由 model(...) 触发梯度同步）。"""
         device = pred.global_cont.device
         beta = cfg.beta
 
@@ -525,6 +516,26 @@ class OC2WorldModel(nn.Module):
             "reward": l_reward,
             "done": l_done,
         }
+        return total, parts
+
+    def compute_loss(
+        self,
+        obs: Mapping[str, Tensor],
+        actions_onehot: Tensor,
+        targets: Mapping[str, Tensor],
+        cfg: LossConfig = LossConfig(),
+    ) -> tuple[Tensor, dict[str, Tensor], WorldModelPred]:
+        """前向并计算总损失与各模块分项损失。
+
+        targets 需包含：
+        - next_global_nums, next_order_codes/nums/mask, next_chef_codes/nums,
+          next_station_codes/nums（直接取自 O_{t+1}）
+        - loose_stay [B,64], next_loose_codes [B,64,8], next_loose_nums [B,64,20]（按 loose_ids 原地对齐）
+        - spawn_mask [B,4], spawn_codes [B,4,8], spawn_nums [B,4,20]（按 chef_held_ids 对齐）
+        - reward [B], terminated [B]
+        """
+        pred, _ = self(obs, actions_onehot)
+        total, parts = self.loss_from_pred(pred, obs, targets, cfg=cfg)
         return total, parts, pred
 
     @torch.no_grad()

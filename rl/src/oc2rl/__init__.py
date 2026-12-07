@@ -19,11 +19,17 @@ from .schema import (
 )
 from .wm_data import (
     EncodedEpisode,
+    MemmapWriter,
+    WMMemmapStore,
     WMTransitionStore,
     align_loose_and_spawn,
+    align_slots,
     encode_episode,
+    encode_episode_compact,
     load_encoded_episodes,
+    load_memmap_meta,
     split_episodes,
+    split_memmap_episodes,
 )
 from .world_model import (
     EdgeHead,
@@ -38,9 +44,11 @@ __all__ = [
     "BackboneOutput", "BiasedTransformer", "BridgeError", "CHEF_SCHEMA",
     "CODE_LIMIT", "ENTITY_SCHEMAS", "EdgeHead", "EncodedEpisode", "Field",
     "GLOBAL_SCHEMA", "GameBridge", "ITEM_SCHEMA", "LOOSE_SCHEMA", "LossConfig",
-    "NO_ENTITY_ID", "OC2Backbone", "OC2Decoder", "OC2Dynamics", "OC2Env",
-    "OC2Net", "OC2WorldModel", "ORDER_SCHEMA", "Observation", "PartSchema",
-    "STATION_SCHEMA", "T", "TOTAL_OBS_DIM", "WMTransitionStore",
-    "WorldModelPred", "actions_to_onehot", "align_loose_and_spawn", "encode",
-    "encode_episode", "load_encoded_episodes", "merge_stacks", "split_episodes",
+    "MemmapWriter", "NO_ENTITY_ID", "OC2Backbone", "OC2Decoder", "OC2Dynamics",
+    "OC2Env", "OC2Net", "OC2WorldModel", "ORDER_SCHEMA", "Observation",
+    "PartSchema", "STATION_SCHEMA", "T", "TOTAL_OBS_DIM", "WMMemmapStore",
+    "WMTransitionStore", "WorldModelPred", "actions_to_onehot",
+    "align_loose_and_spawn", "align_slots", "encode", "encode_episode",
+    "encode_episode_compact", "load_encoded_episodes", "load_memmap_meta",
+    "merge_stacks", "split_episodes", "split_memmap_episodes",
 ]

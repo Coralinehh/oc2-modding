@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
+import sys
+import zipfile
 
 import numpy as np
 import pytest
@@ -18,16 +21,21 @@ from oc2rl import (
     STATION_SCHEMA,
     EncodedEpisode,
     LossConfig,
+    MemmapWriter,
     OC2Backbone,
     OC2Net,
     OC2WorldModel,
+    WMMemmapStore,
     WMTransitionStore,
     align_loose_and_spawn,
     encode_episode,
+    encode_episode_compact,
+    load_memmap_meta,
     split_episodes,
+    split_memmap_episodes,
 )
 from oc2rl.env import ONEHOT_ACTION_DIM, observation_space
-from oc2rl.recording import find_episodes, load_episode
+from oc2rl.recording import find_episodes, load_episode, load_episode_from_bytes
 from oc2rl.schema import MAX_CHEFS, MAX_LOOSE, MAX_ORDERS, MAX_STATIONS
 
 ST_J = STATION_SCHEMA.num_slice("j_target_flags")
@@ -364,3 +372,112 @@ def test_world_model_cuda():
     loss, _, _ = wm.compute_loss(obs, act, targets)
     loss.backward()
     assert torch.isfinite(loss)
+
+
+# ---------- 6. Memmap 零冗余等价性、Zip 流式读取、DDP 分片与续训 ----------
+
+def test_memmap_matches_transition_store_and_zip_loader(tmp_path):
+    """验证 WMMemmapStore（含 zip 流式读取）与原 WMTransitionStore 逐元素完全一致。"""
+    rec_root = Path(__file__).resolve().parents[1] / "recordings"
+    ep_paths = find_episodes(rec_root) if rec_root.exists() else []
+    if len(ep_paths) < 2:
+        pytest.skip("本地录像不足 2 局")
+
+    chosen = ep_paths[:2]
+    # 打包成 zip 验证 load_episode_from_bytes
+    zip_path = tmp_path / "sample.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for ep_dir in chosen:
+            for f in ep_dir.iterdir():
+                if f.is_file():
+                    zf.write(f, arcname=f"recordings/{ep_dir.name}/{f.name}")
+
+    ref_eps = [encode_episode(load_episode(p)) for p in chosen]
+    ref_store = WMTransitionStore(ref_eps)
+
+    mm_dir = tmp_path / "memmap"
+    with zipfile.ZipFile(zip_path, "r") as zf, MemmapWriter(mm_dir) as writer:
+        for ep_dir in chosen:
+            steps_name = "steps.jsonl.gz" if (ep_dir / "steps.jsonl.gz").is_file() else "steps.jsonl"
+            steps_bytes = zf.read(f"recordings/{ep_dir.name}/{steps_name}")
+            meta_bytes = zf.read(f"recordings/{ep_dir.name}/meta.json")
+            ep = load_episode_from_bytes(ep_dir.name, steps_bytes, is_gz=steps_name.endswith(".gz"), meta_bytes=meta_bytes)
+            writer.append(encode_episode_compact(ep))
+
+    mm_store = WMMemmapStore(mm_dir)
+    assert len(mm_store) == len(ref_store)
+
+    # 随机抽取 32 个转移步（包含首尾与跨局边界）逐张量精确核对
+    idx = np.unique(np.linspace(0, len(ref_store) - 1, 32, dtype=np.int64))
+    obs_ref, act_ref, tgt_ref = ref_store.get_batch(idx)
+    obs_mm, act_mm, tgt_mm = mm_store.get_batch(idx)
+
+    assert set(obs_ref.keys()) == set(obs_mm.keys())
+    for k in obs_ref:
+        torch.testing.assert_close(obs_mm[k], obs_ref[k], atol=0.0, rtol=0.0)
+    torch.testing.assert_close(act_mm, act_ref, atol=0.0, rtol=0.0)
+
+    assert set(tgt_ref.keys()) == set(tgt_mm.keys())
+    for k in tgt_ref:
+        torch.testing.assert_close(tgt_mm[k], tgt_ref[k], atol=0.0, rtol=0.0)
+
+    # 验证按局划分与 DDP 双卡等量分片
+    meta = load_memmap_meta(mm_dir)
+    tr_idx, va_idx, tr_eps, va_eps = split_memmap_episodes(meta, val_ratio=0.5, seed=0)
+    assert len(tr_eps) == 1 and len(va_eps) == 1
+    assert set(tr_idx.tolist()).isdisjoint(set(va_idx.tolist()))
+
+    r0_batches = list(mm_store._iter_index_batches(32, shuffle=True, rng=np.random.default_rng(7), block_size=64, buffer_blocks=4, rank=0, world_size=2, max_steps=None))
+    r1_batches = list(mm_store._iter_index_batches(32, shuffle=True, rng=np.random.default_rng(7), block_size=64, buffer_blocks=4, rank=1, world_size=2, max_steps=None))
+    assert len(r0_batches) == len(r1_batches) > 0
+    s0 = set(np.concatenate(r0_batches).tolist())
+    s1 = set(np.concatenate(r1_batches).tolist())
+    assert s0.isdisjoint(s1)
+
+    # 验证后台预取迭代正常
+    obs_b, act_b, tgt_b = next(mm_store.iter_batches(16, shuffle=True, rng=np.random.default_rng(0), block_size=32, buffer_blocks=4, prefetch=True))
+    assert obs_b["global_nums"].shape[0] == 16 and act_b.shape == (16, MAX_CHEFS, ONEHOT_ACTION_DIM)
+    assert tgt_b["reward"].shape == (16,)
+
+
+def test_build_script_and_train_resume_smoke(tmp_path):
+    """端到端验证 build_wm_dataset.py（从 zip 构建）+ train_wm.py（训练 + 断点续训）。"""
+    rl_root = Path(__file__).resolve().parents[1]
+    rec_root = rl_root / "recordings"
+    ep_paths = find_episodes(rec_root) if rec_root.exists() else []
+    if len(ep_paths) < 2:
+        pytest.skip("本地录像不足 2 局")
+
+    zip_path = tmp_path / "mini.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for ep_dir in ep_paths[:2]:
+            for f in ep_dir.iterdir():
+                if f.is_file():
+                    zf.write(f, arcname=f"recordings/{ep_dir.name}/{f.name}")
+
+    mm_dir = tmp_path / "mm"
+    subprocess.run(
+        [sys.executable, str(rl_root / "scripts" / "build_wm_dataset.py"),
+         "--input", str(zip_path), "--out", str(mm_dir), "--workers", "1"],
+        check=True,
+    )
+    assert (mm_dir / "meta.json").is_file()
+
+    run_dir = tmp_path / "run"
+    amp_mode = "bf16" if torch.cuda.is_available() else "none"
+    base_cmd = [
+        sys.executable, str(rl_root / "scripts" / "train_wm.py"),
+        "--dataset", str(mm_dir),
+        "--batch-size", "64",
+        "--train-max-steps", "128",
+        "--val-max-steps", "128",
+        "--amp", amp_mode,
+        "--log-every", "0",
+        "--run-dir", str(run_dir),
+    ]
+    subprocess.run([*base_cmd, "--epochs", "1"], check=True)
+    assert (run_dir / "latest.pt").is_file() and (run_dir / "best.pt").is_file()
+
+    subprocess.run([*base_cmd, "--resume", str(run_dir / "latest.pt"), "--epochs", "2"], check=True)
+    lines = (run_dir / "log.csv").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 3  # 表头 + epoch 1 + epoch 2

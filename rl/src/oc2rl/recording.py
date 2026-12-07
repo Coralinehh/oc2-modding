@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import zlib
 from collections import deque
@@ -27,7 +28,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import gymnasium as gym
 import numpy as np
@@ -78,16 +79,48 @@ def _steps_file(path: Path) -> Path | None:
     return None
 
 
-def _read_lines(path: Path, warnings: list[str]) -> Iterator[dict[str, Any]]:
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as f:
+def _read_lines_stream(stream: BinaryIO, is_gz: bool, name: str, warnings: list[str]) -> Iterator[dict[str, Any]]:
+    ctx = gzip.open(stream, "rt", encoding="utf-8") if is_gz else io.TextIOWrapper(stream, encoding="utf-8")
+    with ctx as f:
         try:
             for raw in f:
                 if raw.strip():
                     yield json.loads(raw)
         except (EOFError, gzip.BadGzipFile, zlib.error, json.JSONDecodeError) as e:
             # 游戏崩溃时文件没有写完：读到哪算哪
-            warnings.append(f"{path.name} 没有写完，只读到这里（{type(e).__name__}）")
+            warnings.append(f"{name} 没有写完，只读到这里（{type(e).__name__}）")
+
+
+def _read_lines(path: Path, warnings: list[str]) -> Iterator[dict[str, Any]]:
+    with path.open("rb") as raw_f:
+        yield from _read_lines_stream(raw_f, path.suffix == ".gz", path.name, warnings)
+
+
+def _parse_episode(path: Path, meta: dict[str, Any], lines: list[dict[str, Any]], steps_label: str, warnings: list[str]) -> Episode:
+    if not lines:
+        raise ValueError(f"{steps_label} 是空的")
+
+    end = meta.get("end")
+    last_is_null = lines[-1].get("actions") is None
+    # 没有结束原因时（游戏崩溃、缺 meta）按最后一行判断
+    terminal = end == "done" if end is not None else last_is_null
+    if end == "done" and not last_is_null:
+        warnings.append("meta 说回合结束（done），但最后一行不是终止行")
+
+    acts = [line.get("actions") for line in lines[:-1]]
+    if any(a is None for a in acts):
+        raise ValueError(f"{steps_label} 中间有动作为 null 的行")
+
+    frames_per_step = meta.get("framesPerStep", FRAMES_PER_STEP)
+    for prev, cur in zip(lines, lines[1:]):
+        if cur.get("frames", 0) - prev.get("frames", 0) != frames_per_step:
+            warnings.append(f"第 {prev.get('step')} → {cur.get('step')} 步相隔 "
+                            f"{cur.get('frames', 0) - prev.get('frames', 0)} 帧，应为 {frames_per_step}")
+
+    n_chefs = meta.get("chefs") or (len(acts[0]) if acts else 0)
+    actions = np.asarray(acts, dtype=np.int64).reshape(len(acts), n_chefs, 4)
+    return Episode(path=path, meta=meta, snapshots=[line["snapshot"] for line in lines],
+                   actions=actions, terminal=terminal, warnings=warnings)
 
 
 def load_episode(path: str | Path) -> Episode:
@@ -104,30 +137,26 @@ def load_episode(path: str | Path) -> Episode:
     elif meta.get("end") is None:
         warnings.append("meta.json 没有结束原因：录制时游戏可能崩溃了")
     lines = list(_read_lines(steps, warnings))
-    if not lines:
-        raise ValueError(f"{steps} 是空的")
+    return _parse_episode(path, meta, lines, str(steps), warnings)
 
-    end = meta.get("end")
-    last_is_null = lines[-1].get("actions") is None
-    # 没有结束原因时（游戏崩溃、缺 meta）按最后一行判断
-    terminal = end == "done" if end is not None else last_is_null
-    if end == "done" and not last_is_null:
-        warnings.append("meta 说回合结束（done），但最后一行不是终止行")
 
-    acts = [line.get("actions") for line in lines[:-1]]
-    if any(a is None for a in acts):
-        raise ValueError(f"{steps} 中间有动作为 null 的行")
-
-    frames_per_step = meta.get("framesPerStep", FRAMES_PER_STEP)
-    for prev, cur in zip(lines, lines[1:]):
-        if cur.get("frames", 0) - prev.get("frames", 0) != frames_per_step:
-            warnings.append(f"第 {prev.get('step')} → {cur.get('step')} 步相隔 "
-                            f"{cur.get('frames', 0) - prev.get('frames', 0)} 帧，应为 {frames_per_step}")
-
-    n_chefs = meta.get("chefs") or (len(acts[0]) if acts else 0)
-    actions = np.asarray(acts, dtype=np.int64).reshape(len(acts), n_chefs, 4)
-    return Episode(path=path, meta=meta, snapshots=[line["snapshot"] for line in lines],
-                   actions=actions, terminal=terminal, warnings=warnings)
+def load_episode_from_bytes(
+    name: str,
+    steps_bytes: bytes,
+    *,
+    is_gz: bool = True,
+    meta_bytes: bytes | None = None,
+) -> Episode:
+    """直接从内存字节流加载一局录像（例如从 recordings.zip 并行流式读取，无需解压碎文件）。"""
+    meta = json.loads(meta_bytes.decode("utf-8")) if meta_bytes else {}
+    warnings: list[str] = []
+    if not meta:
+        warnings.append("没有 meta.json")
+    elif meta.get("end") is None:
+        warnings.append("meta.json 没有结束原因：录制时游戏可能崩溃了")
+    steps_name = "steps.jsonl.gz" if is_gz else "steps.jsonl"
+    lines = list(_read_lines_stream(io.BytesIO(steps_bytes), is_gz, steps_name, warnings))
+    return _parse_episode(Path(name), meta, lines, f"{name}/{steps_name}", warnings)
 
 
 def episode_arrays(ep: Episode, n_chefs: int | None = None) -> dict[str, Any]:
