@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import time
 from pathlib import Path
 
 import gymnasium as gym
@@ -238,8 +239,9 @@ def _vector_recording(tmp_path, rapids, asynchronous: bool, episodes: int):
     envs = make_vector_env(addresses, asynchronous=asynchronous, levels=(7,), record_dir=tmp_path,
                            record_meta={"policy": "random"}, ignore_interrupt=True)
     policies = [StickyRandomPolicy(2, 3.0, np.random.default_rng(i)) for i in range(2)]
+    deadline = time.monotonic() + 20.0
     try:
-        done = collect(envs, policies, episodes, seed=0)
+        done = collect(envs, policies, episodes, seed=0, should_stop=lambda: time.monotonic() > deadline)
     finally:
         envs.close()
     return addresses, done, [load_episode(p) for p in find_episodes(tmp_path)]
@@ -269,9 +271,10 @@ def test_unlimited_collection_stops_when_asked(tmp_path, rapids):
                            record_dir=tmp_path, ignore_interrupt=True)
     policies = [StickyRandomPolicy(2, 3.0, np.random.default_rng(i)) for i in range(2)]
     seen: list = []
+    deadline = time.monotonic() + 20.0
     try:
         done = collect(envs, policies, 0, on_episode=lambda ep, n: seen.append(n),
-                       should_stop=lambda: len(seen) >= 3)
+                       should_stop=lambda: len(seen) >= 3 or time.monotonic() > deadline)
     finally:
         envs.close()
     assert len(done) >= 3

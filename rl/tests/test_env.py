@@ -13,6 +13,8 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
+from conftest import require_loopback_tcp
+
 from oc2rl.bridge import BridgeError, GameBridge
 from oc2rl.env import ONEHOT_ACTION_DIM, OC2Env, actions_to_onehot
 
@@ -32,6 +34,7 @@ class FakeGame:
 
     def __init__(self, snapshots: list[dict], drop_after_steps: int | None = None, reconnect: bool = False,
                  reset_delay: float = 0.0):
+        require_loopback_tcp()
         self.snapshots = snapshots
         self.reset_delay = reset_delay  # 模拟开局要加载场景
         self.received: list[dict] = []
@@ -200,6 +203,7 @@ def test_load_games(tmp_path):
 
 
 def test_connect_error_names_the_address():
+    require_loopback_tcp()
     with pytest.raises(ConnectionError, match="127.0.0.1:1"):
         GameBridge(port=1, timeout=2)
 
