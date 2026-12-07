@@ -8,11 +8,35 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+import inspect
+from typing import Any, Protocol
 
 import gymnasium as gym
 import numpy as np
 
 from .env import _last_step_info
+
+
+class StepPolicy(Protocol):
+    """collect() 支持的策略接口：可不接参数（随机策略）或接收单环境观测 dict。"""
+
+    def reset(self) -> None: ...
+    def __call__(self, *args: Any, **kwargs: Any) -> np.ndarray: ...
+
+
+def _policy_takes_obs(policy: Any) -> bool:
+    try:
+        sig = inspect.signature(policy)
+    except (TypeError, ValueError):
+        return False
+    for p in sig.parameters.values():
+        if p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        ):
+            return True
+    return False
 
 
 class StickyRandomPolicy:
@@ -32,7 +56,8 @@ class StickyRandomPolicy:
     def reset(self) -> None:
         self.actions[:] = 0
 
-    def __call__(self) -> np.ndarray:
+    def __call__(self, obs: dict[str, np.ndarray] | None = None) -> np.ndarray:
+        del obs
         for k in range(self.n_chefs):
             if self.rng.random() < self.p_change:
                 self.actions[k] = [self.rng.integers(9), *self.rng.integers(2, size=3)]
@@ -49,7 +74,7 @@ class EpisodeSummary:
 
 def collect(
     envs: gym.vector.VectorEnv,
-    policies: Sequence[StickyRandomPolicy],
+    policies: Sequence[StepPolicy],
     episodes: int,
     seed: int | None = None,
     on_episode: Callable[[EpisodeSummary, int], None] | None = None,
@@ -65,7 +90,8 @@ def collect(
     n = envs.num_envs
     if len(policies) != n:
         raise ValueError(f"need one policy per env ({n}), got {len(policies)}")
-    envs.reset(seed=seed)
+    takes_obs = [_policy_takes_obs(p) for p in policies]
+    obs, _ = envs.reset(seed=seed)
     steps = np.zeros(n, dtype=np.int64)
     score = np.zeros(n, dtype=np.float64)
     done: list[EpisodeSummary] = []
@@ -73,8 +99,15 @@ def collect(
     while episodes <= 0 or len(done) < episodes:
         if should_stop is not None and should_stop():
             break
-        actions = np.stack([policy() for policy in policies])
-        _, reward, terminated, truncated, info = envs.step(actions)
+        act_rows = []
+        for i, policy in enumerate(policies):
+            if takes_obs[i] and isinstance(obs, dict):
+                obs_i = {k: v[i] for k, v in obs.items()}
+                act_rows.append(policy(obs_i))
+            else:
+                act_rows.append(policy())
+        actions = np.stack(act_rows)
+        obs, reward, terminated, truncated, info = envs.step(actions)
         ended = terminated | truncated
         placeholder = _last_step_info(info, ended, "placeholder") > 0
         steps[~placeholder] += 1
