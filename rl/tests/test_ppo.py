@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 
 import numpy as np
 import pytest
@@ -168,3 +169,84 @@ def test_resume_past_total_steps_does_nothing(tmp_path, capsys):
     assert "pass a larger --total-steps" in capsys.readouterr().out
     assert not list(tmp_path.glob("*.pt"))
     assert games[0].connections == 0
+
+
+def test_policy_kl_exact_and_masked():
+    from oc2rl.ppo import _policy_kl
+
+    logits = torch.randn(4, 2, 15)
+    present = torch.tensor([[1.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
+    assert _policy_kl(logits, logits, present).item() == pytest.approx(0.0, abs=1e-6)
+
+    other = logits.clone()
+    other[:, 1, 0] += 1.5  # 仅改第 2 位厨师的类别 0 logit
+    kl_both = _policy_kl(logits, other, torch.ones(4, 2)).item()
+    kl_only_c0 = _policy_kl(logits, other, torch.tensor([[1.0, 0.0]] * 4)).item()
+    assert kl_both > 0.1
+    assert kl_only_c0 == pytest.approx(0.0, abs=1e-6)
+
+
+def test_bc_warmstart_value_warmup_and_kl_anchor(tmp_path):
+    """验证 --init-bc + value_warmup_updates + bc_kl_coef + resume 保留 ref_net。"""
+    from oc2rl.model import OC2Net
+    from oc2rl.world_model import OC2WorldModel
+
+    # 1. 构造一个微型 BC checkpoint
+    bc_net = OC2Net(n_chefs=2, d_model=32, n_layers=1, n_heads=4, d_ff=64)
+    bc_path = tmp_path / "bc_best.pt"
+    torch.save({
+        "model_state_dict": bc_net.state_dict(),
+        "backbone_state_dict": bc_net.backbone.state_dict(),
+        "config": {"d_model": 32, "n_layers": 1, "n_heads": 4, "d_ff": 64, "n_chefs": 2},
+    }, bc_path)
+
+    snapshots = [_load(p) for p in FIXTURES]
+    games = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=False, levels=(7,), max_episode_steps=3)
+
+    # 2. 先只跑 1 次 update（处于 value_warmup_updates=1 内）：确认 backbone 和 policy_head 纹丝不动，value_head 更新
+    run_dir = tmp_path / "ppo_bc"
+    cfg_w = PPOConfig(
+        total_steps=6, rollout_steps=4, epochs=2, minibatch_size=4, max_episode_steps=3,
+        save_every=1, device="cpu", d_model=32, n_layers=1, n_heads=4, d_ff=64,
+        lr=5e-5, backbone_lr_scale=0.3, value_warmup_updates=1, value_warmup_lr=1e-3,
+        bc_kl_coef=0.05, bc_kl_decay_steps=100,
+    )
+    trainer = Trainer(envs, cfg_w, run_dir, init_bc=bc_path)
+    init_val_sd = {k: v.clone() for k, v in trainer.net.value_head.state_dict().items()}
+    assert trainer.ref_net is not None
+    trainer.train()
+
+    assert trainer.updates == 1
+    for k, v in bc_net.backbone.state_dict().items():
+        assert torch.equal(v, trainer.net.backbone.state_dict()[k]), f"backbone {k} changed during value warmup!"
+    for k, v in bc_net.policy_head.state_dict().items():
+        assert torch.equal(v, trainer.net.policy_head.state_dict()[k]), f"policy_head {k} changed during value warmup!"
+    assert any(not torch.equal(init_val_sd[k], trainer.net.value_head.state_dict()[k]) for k in init_val_sd)
+
+    rows = list(csv.DictReader((run_dir / "log.csv").open(encoding="utf-8")))
+    assert float(rows[0]["warmup"]) == 1.0 and float(rows[0]["pg_loss"]) == 0.0
+
+    # 3. 断点续训进入正常 PPO 更新（update 2）：确认 ref_net 恢复、策略与骨干开始更新、bc_kl >= 0
+    cfg_r = dataclasses.replace(cfg_w, total_steps=trainer.global_step + 8)
+    resumed = Trainer(envs, cfg_r, run_dir, resume=run_dir / "latest.pt")
+    assert resumed.ref_net is not None
+    resumed.train()
+    envs.close()
+
+    assert resumed.updates >= 2
+    assert any(not torch.equal(bc_net.policy_head.state_dict()[k], resumed.net.policy_head.state_dict()[k])
+               for k in bc_net.policy_head.state_dict())
+    rows2 = list(csv.DictReader((run_dir / "log.csv").open(encoding="utf-8")))
+    assert float(rows2[-1]["warmup"]) == 0.0 and float(rows2[-1]["bc_kl"]) >= 0.0
+
+    # 4. 验证 --init-backbone 从 World Model checkpoint 加载
+    wm = OC2WorldModel(d_model=32, backbone_layers=1, dyn_layers=1, n_heads=4, d_ff=64)
+    wm_path = tmp_path / "wm_best.pt"
+    torch.save({"backbone_state_dict": wm.backbone.state_dict()}, wm_path)
+    games_bb = [FakeGame(snapshots)]
+    envs_bb = make_vector_env([("127.0.0.1", games_bb[0].port)], asynchronous=False, levels=(7,), max_episode_steps=3)
+    t_bb = Trainer(envs_bb, cfg_w, tmp_path / "ppo_bb", init_backbone=wm_path)
+    envs_bb.close()
+    for k, v in wm.backbone.state_dict().items():
+        assert torch.equal(v, t_bb.net.backbone.state_dict()[k])

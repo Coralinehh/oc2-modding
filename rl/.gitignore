@@ -5,3 +5,4 @@ __pycache__/
 runs/
 games.toml
 recordings/
+recordings_*/

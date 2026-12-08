@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import dataclasses
 import time
@@ -22,10 +23,11 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from .env import _info_array, _last_step_info
-from .model import OC2Net, stacked_to_tensors, to_tensors
+from .model import ACTION_SIZES, OC2Net, stacked_to_tensors, to_tensors
 
 
 @dataclass
@@ -51,14 +53,41 @@ class PPOConfig:
     d_model: int = 128
     n_layers: int = 4
     n_heads: int = 4
+    d_ff: int = 0                    # 0 = 自动取 2 * d_model
+    # BC→PPO 安全热启动
+    backbone_lr_scale: float = 1.0   # 骨干相对 lr 的缩放倍率（微调时可设 0.3）
+    value_warmup_updates: int = 0    # 前 N 次更新冻结策略与骨干，仅训练 value_head
+    value_warmup_lr: float = 3e-4    # value 预热阶段 value_head 的学习率
+    bc_kl_coef: float = 0.0          # 相对初始 BC 策略的解析 KL 正则系数（0 = 关闭）
+    bc_kl_decay_steps: int = 0       # >0 时在这么多环境步内把 bc_kl_coef 线性衰减至 0
 
 
 ALL_OFFLINE_SLEEP = 0.1  # 所有游戏都离线时每步等多久（只有全部离线才等，见 train）
 
 
 def make_net(cfg: PPOConfig, n_chefs: int) -> OC2Net:
+    d_ff = cfg.d_ff if cfg.d_ff > 0 else 2 * cfg.d_model
     return OC2Net(n_chefs=n_chefs, d_model=cfg.d_model, n_layers=cfg.n_layers,
-                  n_heads=cfg.n_heads, d_ff=2 * cfg.d_model)
+                  n_heads=cfg.n_heads, d_ff=d_ff)
+
+
+def _policy_kl(logits: torch.Tensor, ref_logits: torch.Tensor, present: torch.Tensor) -> torch.Tensor:
+    """精确解析 KL(pi || pi_ref)：在 4 个独立动作头与在场厨师上求和，再对 batch 取均值。"""
+    kl = logits.new_zeros(logits.shape[:2], dtype=torch.float32)
+    for l_cur, l_ref in zip(torch.split(logits, ACTION_SIZES, dim=-1), torch.split(ref_logits, ACTION_SIZES, dim=-1)):
+        log_p = F.log_softmax(l_cur.float(), dim=-1)
+        log_q = F.log_softmax(l_ref.float(), dim=-1)
+        kl = kl + (log_p.exp() * (log_p - log_q)).sum(dim=-1)
+    return (kl * present.float()).sum(dim=-1).mean()
+
+
+def _extract_backbone_state(ckpt: dict[str, Any]) -> dict[str, torch.Tensor]:
+    if "backbone_state_dict" in ckpt:
+        return ckpt["backbone_state_dict"]
+    for key in ("model_state_dict", "net"):
+        if key in ckpt:
+            return {k[len("backbone.") :]: v for k, v in ckpt[key].items() if k.startswith("backbone.")}
+    raise KeyError("Checkpoint missing backbone_state_dict / model_state_dict / net")
 
 
 class Rollout:
@@ -97,9 +126,11 @@ class Rollout:
 
 class Trainer:
     def __init__(self, envs: gym.vector.VectorEnv, cfg: PPOConfig, run_dir: Path, resume: Path | None = None,
-                 recording: bool = False):
+                 recording: bool = False, init_bc: Path | None = None, init_backbone: Path | None = None):
         """recording：环境在录制（make_vector_env 给了 record_dir）。每次 rollout 开始时把训练步数和
         更新次数推给各环境的录制层，之后开始的局写进 meta（trainStep、update）。"""
+        if sum(x is not None for x in (resume, init_bc, init_backbone)) > 1:
+            raise ValueError("resume, init_bc, init_backbone are mutually exclusive")
         self.envs, self.cfg = envs, cfg
         self.recording = recording
         self.n_envs = envs.num_envs
@@ -110,11 +141,28 @@ class Trainer:
 
         self.device = torch.device(cfg.device)
         self.net = make_net(cfg, self.n_chefs).to(self.device)
-        self.opt = torch.optim.Adam(self.net.parameters(), lr=cfg.lr, eps=1e-5)
+        self.ref_net: OC2Net | None = None
+
+        # 拆成 3 个参数组：backbone / policy_head / value_head，支持差分学习率与 value 预热
+        self._bb_params = list(self.net.backbone.parameters())
+        self._pol_params = list(self.net.policy_head.parameters())
+        self._val_params = list(self.net.value_head.parameters())
+        param_groups = [
+            {"params": self._bb_params, "lr": cfg.lr * cfg.backbone_lr_scale, "name": "backbone"},
+            {"params": self._pol_params, "lr": cfg.lr, "name": "policy"},
+            {"params": self._val_params, "lr": cfg.lr, "name": "value"},
+        ]
+        self.opt = torch.optim.Adam(param_groups, lr=cfg.lr, eps=1e-5)
         self.global_step = 0
         self.updates = 0
+        self.best_ep_score = -float("inf")
+
         if resume is not None:
             self._load(resume)
+        elif init_bc is not None:
+            self._load_init_bc(init_bc)
+        elif init_backbone is not None:
+            self._load_init_backbone(init_backbone)
         self.net.eval()
 
         self.ep_scores: deque[float] = deque(maxlen=20)   # 真实分数（不含塑形），不缩放
@@ -124,6 +172,35 @@ class Trainer:
         self.ep_phi_max: deque[float] = deque(maxlen=20)
         self.ep_fire_frac: deque[float] = deque(maxlen=20)
         self.episodes = 0
+
+    def _load_init_bc(self, path: Path) -> None:
+        ckpt = torch.load(path, map_location=self.device, weights_only=False)
+        sd = ckpt.get("model_state_dict") or ckpt["net"]
+        self.net.load_state_dict(sd, strict=True)
+        if self.cfg.bc_kl_coef > 0.0:
+            self.ref_net = copy.deepcopy(self.net).to(self.device)
+            self.ref_net.eval()
+            for p in self.ref_net.parameters():
+                p.requires_grad_(False)
+        print(
+            f"initialized OC2Net from BC checkpoint {path} "
+            f"(value_warmup={self.cfg.value_warmup_updates}, bc_kl_coef={self.cfg.bc_kl_coef}, "
+            f"bb_lr_scale={self.cfg.backbone_lr_scale})"
+        )
+
+    def _load_init_backbone(self, path: Path) -> None:
+        ckpt = torch.load(path, map_location=self.device, weights_only=False)
+        self.net.backbone.load_state_dict(_extract_backbone_state(ckpt), strict=True)
+        print(f"initialized OC2Backbone from {path} (bb_lr_scale={self.cfg.backbone_lr_scale})")
+
+    def _current_bc_kl_coef(self) -> float:
+        coef = self.cfg.bc_kl_coef
+        if coef <= 0.0 or self.ref_net is None:
+            return 0.0
+        if self.cfg.bc_kl_decay_steps > 0:
+            frac = max(0.0, 1.0 - self.global_step / float(self.cfg.bc_kl_decay_steps))
+            return coef * frac
+        return coef
 
     # ---------- 主循环 ----------
 
@@ -217,6 +294,13 @@ class Trainer:
                 stats = self._update(buf, adv, returns)
                 self.updates += 1
                 self._log(stats, rollout_time, time.perf_counter() - t1, buf, returns, rollout_phi_max)
+                if (
+                    self.updates > cfg.value_warmup_updates
+                    and len(self.ep_scores) >= 4
+                    and _mean(self.ep_scores) > self.best_ep_score
+                ):
+                    self.best_ep_score = _mean(self.ep_scores)
+                    self.save(save_best=True)
                 if self.updates % cfg.save_every == 0:
                     self.save()
         except KeyboardInterrupt:
@@ -251,13 +335,56 @@ class Trainer:
         ret_t = torch.from_numpy(flat(returns)).to(dev)
         n = len(adv_t)
 
+        in_warmup = self.updates < cfg.value_warmup_updates
+        for p in self._bb_params:
+            p.requires_grad_(not in_warmup)
+        for p in self._pol_params:
+            p.requires_grad_(not in_warmup)
+        for p in self._val_params:
+            p.requires_grad_(True)
+        # 预热阶段给 value_head 较大学习率快速拟合 5k+ 分策略的价值；结束后恢复正常学习率
+        self.opt.param_groups[0]["lr"] = 0.0 if in_warmup else cfg.lr * cfg.backbone_lr_scale
+        self.opt.param_groups[1]["lr"] = 0.0 if in_warmup else cfg.lr
+        self.opt.param_groups[2]["lr"] = cfg.value_warmup_lr if in_warmup else cfg.lr
+
+        kl_coef = 0.0 if in_warmup else self._current_bc_kl_coef()
+        ref_logits_all: torch.Tensor | None = None
+        if kl_coef > 0.0 and self.ref_net is not None:
+            chunks = []
+            with torch.no_grad():
+                for s in range(0, n, cfg.minibatch_size):
+                    mb_ref = {k: v[s : s + cfg.minibatch_size] for k, v in obs.items()}
+                    rl, _ = self.ref_net(mb_ref)
+                    chunks.append(rl)
+            ref_logits_all = torch.cat(chunks, dim=0)
+
         self.net.train()
-        sums = {"pg_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0, "clip_frac": 0.0}
+        sums = {"pg_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0, "clip_frac": 0.0, "bc_kl": 0.0}
         count = 0
         for _ in range(cfg.epochs):
             for idx in torch.randperm(n, device=dev).split(cfg.minibatch_size):
                 mb = {k: v[idx] for k, v in obs.items()}
-                _, new_log_prob, entropy, value = self.net.act(mb, actions[idx])
+                if in_warmup:
+                    _, value = self.net(mb)
+                    v_loss = 0.5 * (value - ret_t[idx]).pow(2).mean()
+                    loss = cfg.vf_coef * v_loss
+                    self.opt.zero_grad()
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(self._val_params, cfg.max_grad_norm)
+                    self.opt.step()
+                    with torch.no_grad():
+                        sums["v_loss"] += v_loss.item()
+                    count += 1
+                    continue
+
+                logits, value = self.net(mb)
+                heads = torch.split(logits, ACTION_SIZES, dim=-1)
+                dists = [torch.distributions.Categorical(logits=h) for h in heads]
+                acts_mb = actions[idx].view(len(idx), self.n_chefs, len(ACTION_SIZES))
+                present = mb["chef_mask"][:, : self.n_chefs]
+                new_log_prob = (sum(d.log_prob(acts_mb[..., i]) for i, d in enumerate(dists)) * present).sum(-1)
+                entropy = (sum(d.entropy() for d in dists) * present).sum(-1)
+
                 log_ratio = new_log_prob - old_log_probs[idx]
                 ratio = log_ratio.exp()
 
@@ -265,7 +392,12 @@ class Trainer:
                 pg_loss = torch.max(-a * ratio, -a * ratio.clamp(1 - cfg.clip, 1 + cfg.clip)).mean()
                 v_loss = 0.5 * (value - ret_t[idx]).pow(2).mean()
                 ent = entropy.mean()
-                loss = pg_loss + cfg.vf_coef * v_loss - cfg.ent_coef * ent
+                bc_kl = (
+                    _policy_kl(logits, ref_logits_all[idx], present)
+                    if ref_logits_all is not None
+                    else logits.new_tensor(0.0)
+                )
+                loss = pg_loss + cfg.vf_coef * v_loss - cfg.ent_coef * ent + kl_coef * bc_kl
 
                 self.opt.zero_grad()
                 loss.backward()
@@ -278,9 +410,12 @@ class Trainer:
                     sums["entropy"] += ent.item()
                     sums["approx_kl"] += ((ratio - 1) - log_ratio).mean().item()
                     sums["clip_frac"] += ((ratio - 1).abs() > cfg.clip).float().mean().item()
+                    sums["bc_kl"] += bc_kl.item()
                 count += 1
         self.net.eval()
-        return {k: v / count for k, v in sums.items()}
+        out = {k: v / count for k, v in sums.items()}
+        out["warmup"] = 1.0 if in_warmup else 0.0
+        return out
 
     # ---------- 记录和存档 ----------
 
@@ -305,13 +440,15 @@ class Trainer:
             "explained_var": explained,
             **stats,
         }
-        print(f"update {row['update']} step {row['step']}: ep_score {row['ep_score']:+.1f} "
+        tag = " [V-WARMUP]" if stats.get("warmup", 0.0) > 0.5 else ""
+        kl_str = f" bc_kl {stats['bc_kl']:.4f}" if self.ref_net is not None else ""
+        print(f"update {row['update']}{tag} step {row['step']}: ep_score {row['ep_score']:+.1f} "
               f"(last {len(self.ep_scores)}), phi mean {row['ep_phi_mean']:.1f} max {row['ep_phi_max']:.1f}, "
               f"fire {row['ep_fire_frac']:.0%}, rollout phi max {rollout_phi_max:.1f}, "
               f"{row['steps_per_s']:.0f} steps/s ({self.n_envs} envs, {row['valid_frac']:.0%} valid), "
               f"update {update_time:.1f}s | "
               f"pg {stats['pg_loss']:+.3f} v {stats['v_loss']:.3f} ent {stats['entropy']:.2f} "
-              f"kl {stats['approx_kl']:.4f} clip {stats['clip_frac']:.2f} ev {explained:+.2f}")
+              f"kl {stats['approx_kl']:.4f}{kl_str} clip {stats['clip_frac']:.2f} ev {explained:+.2f}")
         path = self.run_dir / "log.csv"
         new = not path.exists()
         with path.open("a", newline="", encoding="utf-8") as f:
@@ -320,26 +457,46 @@ class Trainer:
                 w.writeheader()
             w.writerow(row)
 
-    def save(self) -> Path:
-        state = {
+    def save(self, *, save_best: bool = False) -> Path:
+        cfg_dict = dataclasses.asdict(self.cfg)
+        cfg_dict["n_chefs"] = self.n_chefs
+        if cfg_dict.get("d_ff", 0) <= 0:
+            cfg_dict["d_ff"] = 2 * self.cfg.d_model
+        state: dict[str, Any] = {
             "net": self.net.state_dict(),
+            "model_state_dict": self.net.state_dict(),
+            "backbone_state_dict": self.net.backbone.state_dict(),
             "opt": self.opt.state_dict(),
-            "config": dataclasses.asdict(self.cfg),
+            "config": cfg_dict,
             "n_chefs": self.n_chefs,
             "global_step": self.global_step,
             "updates": self.updates,
+            "best_ep_score": self.best_ep_score,
         }
+        if self.ref_net is not None:
+            state["ref_net"] = self.ref_net.state_dict()
+        if save_best:
+            best_path = self.run_dir / "best.pt"
+            torch.save(state, best_path)
+            return best_path
         path = self.run_dir / f"ckpt_{self.updates:05d}.pt"
         torch.save(state, path)
         torch.save(state, self.run_dir / "latest.pt")
         return path
 
     def _load(self, path: Path) -> None:
-        state = torch.load(path, map_location=self.device)
+        state = torch.load(path, map_location=self.device, weights_only=False)
         self.net.load_state_dict(state["net"])
         self.opt.load_state_dict(state["opt"])
         self.global_step = state["global_step"]
         self.updates = state["updates"]
+        self.best_ep_score = float(state.get("best_ep_score", -float("inf")))
+        if "ref_net" in state and self.cfg.bc_kl_coef > 0.0:
+            self.ref_net = copy.deepcopy(self.net).to(self.device)
+            self.ref_net.load_state_dict(state["ref_net"])
+            self.ref_net.eval()
+            for p in self.ref_net.parameters():
+                p.requires_grad_(False)
         print(f"resumed from {path} (update {self.updates}, step {self.global_step})")
 
 

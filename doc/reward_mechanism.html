@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OC2RL 奖励机制与势函数塑形交互可视化指南</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #f0f4f9;
+    --border: #dfe6f0;
+    --border-strong: #c2cfe0;
+    --text: #142033;
+    --text-muted: #55657d;
+    --accent: #2563eb;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 12px rgba(20, 32, 51, 0.06);
+    --grid-line: #e5ebf3;
+    --tooltip-bg: rgba(15, 23, 42, 0.94);
+    --tooltip-fg: #f8fafc;
+    --ok: #059669;
+    --warn: #d97706;
+    --bad: #dc2626;
+    --purple: #7c3aed;
+    --cyan: #0891b2;
+  }
+  [data-theme="dark"] {
+    --bg: #0c111b;
+    --surface: #141c29;
+    --surface-2: #1c2638;
+    --border: #28354b;
+    --border-strong: #3b4f6e;
+    --text: #e7eef8;
+    --text-muted: #93a5be;
+    --accent: #60a5fa;
+    --accent-soft: #1b2d4a;
+    --shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+    --grid-line: #233046;
+    --tooltip-bg: rgba(248, 250, 252, 0.96);
+    --tooltip-fg: #0f172a;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --purple: #c084fc;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace; }
+  code {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 0.87em;
+  }
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1360px; margin: 0 auto; padding: 10px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15.5px; }
+  .brand-badge { background: var(--accent); color: #fff; font-size: 11.5px; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
+  .nav-links { display: flex; gap: 4px; flex-wrap: wrap; }
+  .nav-links a { text-decoration: none; color: var(--text-muted); font-size: 13px; padding: 5px 10px; border-radius: 7px; }
+  .nav-links a:hover { background: var(--surface-2); color: var(--text); }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+    border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; font-weight: 600;
+  }
+  .btn:hover { background: var(--surface-2); border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { opacity: 0.92; }
+
+  .container { max-width: 1360px; margin: 0 auto; padding: 24px 24px 68px; }
+  section { margin-top: 32px; scroll-margin-top: 76px; }
+  h1 { margin: 0 0 8px; font-size: 25px; letter-spacing: -0.02em; }
+  h2 { margin: 0 0 14px; font-size: 19.5px; display: flex; align-items: center; gap: 10px; }
+  h3 { margin: 0 0 8px; font-size: 15px; }
+  .sec-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 8px;
+    background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; flex-shrink: 0;
+  }
+  .subtitle { color: var(--text-muted); margin: 0 0 16px; font-size: 14px; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow);
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1050px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow); border-top: 3px solid var(--accent);
+  }
+  .stat-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+  .stat-value { font-size: 21px; font-weight: 800; margin: 4px 0 2px; }
+  .stat-sub { font-size: 12px; color: var(--text-muted); }
+
+  .formula-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-left: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 14.5px;
+    margin: 12px 0;
+  }
+  .callout {
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: 10px; padding: 12px 15px; font-size: 13.5px; margin-top: 12px;
+  }
+  .callout.warn {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  }
+
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tab-btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart-tip {
+    position: fixed; pointer-events: none; z-index: 200;
+    background: var(--tooltip-bg); color: var(--tooltip-fg);
+    padding: 8px 11px; border-radius: 9px; font-size: 12px; line-height: 1.5;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28); display: none; min-width: 180px;
+  }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { background: var(--surface-2); color: var(--text-muted); font-weight: 700; font-size: 12px; white-space: nowrap; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--ok); font-weight: 700; }
+  .neg { color: var(--bad); font-weight: 700; }
+  .neu { color: var(--text-muted); }
+
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  }
+  .pill.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .pill.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+  .pill.info { background: var(--accent-soft); color: var(--accent); }
+
+  .slider-row {
+    display: flex; align-items: center; gap: 12px; margin: 10px 0; flex-wrap: wrap;
+  }
+  .slider-row label { font-size: 13px; font-weight: 600; min-width: 140px; }
+  .slider-row input[type="range"] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+
+  .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .ctrl-box {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  .ctrl-box label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+  .ctrl-box input[type="number"], .ctrl-box select {
+    width: 100%; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--text); font-size: 13px;
+  }
+  .item-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; margin-bottom: 8px;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; margin: 6px 0 8px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .sq { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  tr.active-step { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); }
+</style>
+</head>
+<body>
+<div class="chart-tip" id="tooltip"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span>OC2RL 奖励机制与势函数塑形指南</span>
+      <span class="brand-badge">env.py · shaping.py · ppo.py</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#pipeline">奖励数据流</a>
+      <a href="#stage-values">食材进度打分</a>
+      <a href="#scenarios">全流程账本模拟</a>
+      <a href="#sandbox">势函数沙盒</a>
+      <a href="#ppo-details">PPO 缩放与边界</a>
+    </nav>
+    <button class="btn" id="themeToggle" type="button">切换深色主题</button>
+  </div>
+</header>
+
+<main class="container">
+  <h1>Overcooked! 2 强化学习奖励机制详解</h1>
+  <p class="subtitle">
+    基于源码 <code>rl/src/oc2rl/env.py</code>、<code>rl/src/oc2rl/shaping.py</code> 与 <code>rl/src/oc2rl/ppo.py</code> 生成。整套机制由 <strong>游戏原生分差</strong> + <strong>严格策略不变的势函数差分塑形</strong> + <strong>PPO 统一缩放与截断自举</strong> 三层构成。
+  </p>
+
+  <div class="grid-4">
+    <div class="stat-card" style="border-top-color:var(--accent)">
+      <div class="stat-label">环境每步总奖励（单位：游戏分）</div>
+      <div class="stat-value mono">r_score + γΦ' − Φ</div>
+      <div class="stat-sub">γ = 0.99 与 PPO 对齐 · 终局强制 Φ(s_T) = 0</div>
+    </div>
+    <div class="stat-card" style="border-top-color:var(--ok)">
+      <div class="stat-label">单食材进度系数 points_per_unit</div>
+      <div class="stat-value mono">10.0 分 / 份</div>
+      <div class="stat-sub">三原料完整寿司最多提前发放 30 分 · 仅计需求 top-k 防囤积</div>
+    </div>
+    <div class="stat-card" style="border-top-color:var(--bad)">
+      <div class="stat-label">着火即时势能惩罚 fire_points</div>
+      <div class="stat-value mono">−20.0 分 / 台</div>
+      <div class="stat-sub">每多 1 个着火工作台立刻 −20 分 · 扑灭瞬间返还 +20 分</div>
+    </div>
+    <div class="stat-card" style="border-top-color:var(--purple)">
+      <div class="stat-label">PPO 缩放与截断配置</div>
+      <div class="stat-value mono">× 0.01 · T=3000</div>
+      <div class="stat-sub">+80 分交单 → 0.80 · 截断时用 γ·V(s_final) 自举</div>
+    </div>
+  </div>
+
+  <!-- 1. End-to-End Pipeline -->
+  <section id="pipeline">
+    <h2><span class="sec-num">1</span>三层奖励计算数据流（从 Unity 到 PPO 优势估计）</h2>
+    <div class="card">
+      <svg class="chart-svg" viewBox="0 0 1160 220" role="img" aria-label="奖励计算流程图">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border-strong)"/>
+          </marker>
+        </defs>
+        <!-- Node 1: Unity -->
+        <rect x="12" y="45" width="200" height="126" rx="12" fill="var(--surface-2)" stroke="var(--cyan)" stroke-width="2"/>
+        <text x="112" y="72" text-anchor="middle" fill="var(--cyan)" font-weight="800" font-size="13.5">1. Unity StateSnapshot</text>
+        <text x="112" y="96" text-anchor="middle" fill="var(--text)" font-size="12">每步推进 frames_per_step=6</text>
+        <text x="112" y="116" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">返回 totalScore、orders、</text>
+        <text x="112" y="134" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">items 加工/烹饪进度、onFire</text>
+        <text x="112" y="156" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">bridge.py → env.py:161</text>
+
+        <!-- Arrows to Score & Shaping -->
+        <line x1="212" y1="84" x2="274" y2="56" stroke="var(--border-strong)" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="212" y1="132" x2="274" y2="152" stroke="var(--border-strong)" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Node 2a: Raw Score -->
+        <rect x="280" y="14" width="255" height="82" rx="12" fill="var(--surface-2)" stroke="var(--ok)" stroke-width="2"/>
+        <text x="407" y="38" text-anchor="middle" fill="var(--ok)" font-weight="800" font-size="13">2A. 原生分差 score_reward</text>
+        <text x="407" y="58" text-anchor="middle" fill="var(--text)" font-size="12" class="mono">score_t − score_{t-1}</text>
+        <text x="407" y="78" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">交单 +60~+92 · 超时 −30 · 错菜/其余 0</text>
+
+        <!-- Node 2b: Potential Shaping -->
+        <rect x="280" y="114" width="255" height="92" rx="12" fill="var(--surface-2)" stroke="var(--warn)" stroke-width="2"/>
+        <text x="407" y="138" text-anchor="middle" fill="var(--warn)" font-weight="800" font-size="13">2B. 势函数塑形 shaping_reward</text>
+        <text x="407" y="158" text-anchor="middle" fill="var(--text)" font-size="12" class="mono">γ·Φ(s_{t+1}) − Φ(s_t)</text>
+        <text x="407" y="177" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">Φ = 10×top-k进度 − 20×着火数</text>
+        <text x="407" y="195" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">terminated 时 Φ(s_{t+1}) = 0</text>
+
+        <!-- Arrows to Sum -->
+        <line x1="535" y1="55" x2="594" y2="96" stroke="var(--border-strong)" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="535" y1="158" x2="594" y2="118" stroke="var(--border-strong)" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Node 3: Env Return -->
+        <rect x="600" y="64" width="195" height="88" rx="12" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+        <text x="697" y="90" text-anchor="middle" fill="var(--accent)" font-weight="800" font-size="13">3. OC2Env 输出</text>
+        <text x="697" y="112" text-anchor="middle" fill="var(--text)" font-size="12.5" class="mono">r = r_score + r_shape</text>
+        <text x="697" y="135" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">env.py:185 (单位: 游戏分)</text>
+
+        <!-- Arrow to PPO -->
+        <line x1="795" y1="108" x2="852" y2="108" stroke="var(--border-strong)" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Node 4: PPO Trainer -->
+        <rect x="858" y="28" width="290" height="160" rx="12" fill="var(--surface-2)" stroke="var(--purple)" stroke-width="2"/>
+        <text x="1003" y="54" text-anchor="middle" fill="var(--purple)" font-weight="800" font-size="13.5">4. PPO 缩放 · 截断自举 · GAE</text>
+        <text x="1003" y="79" text-anchor="middle" fill="var(--text)" font-size="12" class="mono">r_ppo = r × 0.01 (reward_scale)</text>
+        <text x="1003" y="102" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">若达 max_episode_steps 截断：</text>
+        <text x="1003" y="121" text-anchor="middle" fill="var(--text)" font-size="12" class="mono">r_ppo += γ · V(s_final)</text>
+        <text x="1003" y="144" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">GAE(γ=0.99, λ=0.95) · 掉线占位步断开</text>
+        <text x="1003" y="168" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">ppo.py:178-192, 77-96</text>
+      </svg>
+
+      <div class="formula-box">
+        <strong>为什么严格满足“不改变最优策略”（Ng, Harada &amp; Russell 1999）？</strong><br/>
+        对任意长度 <code>T</code> 的完整轨迹，塑形奖励的折扣和发生望远镜相消：
+        <span class="mono" style="font-weight:700;">Σ<sub>t=0..T−1</sub> γ<sup>t</sup>·(γ·Φ(s<sub>t+1</sub>) − Φ(s<sub>t</sub>)) = γ<sup>T</sup>·Φ(s<sub>T</sub>) − Φ(s<sub>0</sub>) = −Φ(s<sub>0</sub>)</span>（因为终局强制 <code>Φ(s<sub>T</sub>) = 0</code>）。
+        它只依赖初始状态，与策略怎么走无关——所以厨师<strong>不可能通过反复拿起/放下食材刷塑形分</strong>，但每做对一步都能立刻拿到低方差的即时梯度。
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Ingredient Stage Values -->
+  <section id="stage-values">
+    <h2><span class="sec-num">2</span>4 类食材加工进度打分 <code>stage_value(node, stage, progress)</code></h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>2.1 交互查看单件食材的价值曲线（含过熟烧焦悬崖）</h3>
+        <div class="tabs" id="ingTabs">
+          <button class="tab-btn active" data-ing="rice" type="button">米（只煮 · 重点看防焦）</button>
+          <button class="tab-btn" data-ing="fish" type="button">鱼 / 虾 / 黄瓜（只切）</button>
+          <button class="tab-btn" data-ing="potato" type="button">土豆 / 鸡肉（切+炸）</button>
+          <button class="tab-btn" data-ing="seaweed" type="button">海苔（免切免煮）</button>
+        </div>
+        <svg class="chart-svg" id="chartStage" viewBox="0 0 560 255"></svg>
+        <div class="slider-row">
+          <label for="progSlider">拖动阶段进度查看精确值：</label>
+          <input id="progSlider" type="range" min="0" max="100" value="50" />
+          <span class="mono" id="progReadout" style="font-weight:700; min-width:190px; text-align:right;"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>2.2 全品类 <code>stage_value ∈ [0, 1]</code> 与折合势能（×10 分）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>食材类别</th>
+                <th>生料 / 切菜中</th>
+                <th>可装盘 / 待煮</th>
+                <th>锅/炸篮烹饪中</th>
+                <th>煮熟后过熟 (1×→2×)</th>
+                <th>半成品盘 (+0.1)</th>
+                <th>完整订单盘</th>
+                <th>烧焦</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>海苔</strong><div class="muted" style="font-size:11px;">Seaweed</div></td>
+                <td class="neu">—</td>
+                <td class="mono">0.5 <span class="muted">(5分)</span></td>
+                <td class="neu">—</td>
+                <td class="neu">—</td>
+                <td class="mono">0.6 <span class="muted">(6分)</span></td>
+                <td class="mono pos">1.0 (10分)</td>
+                <td class="mono neg">0.0</td>
+              </tr>
+              <tr>
+                <td><strong>鱼 / 虾 / 黄瓜</strong><div class="muted" style="font-size:11px;">仅需切</div></td>
+                <td class="mono">0.3→0.6<div class="muted" style="font-size:11px;">3→6分</div></td>
+                <td class="mono">0.6 <span class="muted">(6分)</span></td>
+                <td class="neu">—</td>
+                <td class="neu">—</td>
+                <td class="mono">0.7 <span class="muted">(7分)</span></td>
+                <td class="mono pos">1.0 (10分)</td>
+                <td class="mono neg">0.0</td>
+              </tr>
+              <tr>
+                <td><strong>米</strong><div class="muted" style="font-size:11px;">仅需煮 (Pot)</div></td>
+                <td class="neu">—</td>
+                <td class="mono">0.2 <span class="muted">(2分)</span></td>
+                <td class="mono">0.4→0.7<div class="muted" style="font-size:11px;">4→7分</div></td>
+                <td class="mono neg">0.7→0.0<div class="muted" style="font-size:11px;">每帧线性倒扣!</div></td>
+                <td class="mono">0.8 <span class="muted">(8分)</span></td>
+                <td class="mono pos">1.0 (10分)</td>
+                <td class="mono neg">0.0</td>
+              </tr>
+              <tr>
+                <td><strong>土豆 / 鸡肉</strong><div class="muted" style="font-size:11px;">先切后炸</div></td>
+                <td class="mono">0.2→0.4<div class="muted" style="font-size:11px;">2→4分</div></td>
+                <td class="mono">0.4 <span class="muted">(4分)</span></td>
+                <td class="mono">0.5→0.8<div class="muted" style="font-size:11px;">5→8分</div></td>
+                <td class="mono neg">0.8→0.0<div class="muted" style="font-size:11px;">每帧线性倒扣!</div></td>
+                <td class="mono">0.9 <span class="muted">(9分)</span></td>
+                <td class="mono pos">1.0 (10分)</td>
+                <td class="mono neg">0.0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>3 条关键设计巧思（<code>shaping.py:33-156</code>）：</strong>
+          <ul style="margin:6px 0 0; padding-left:18px;">
+            <li><strong>半成品盘仅给 <code>+0.1</code>（+1 分），大头留给“装完一整道菜”</strong>：防止厨师把 3 样菜分别放 3 个盘子里骗进度；凑齐整盘时每样瞬间跳到 <code>1.0</code>（三原料一次跳涨 <code>+9 ~ +12</code> 分）。</li>
+            <li><strong>过熟即刻失血（<code>BURN_RATIO = 2.0</code>）</strong>：锅进度超过 <code>1.0× cookingTime</code> 后，熟米价值从 <code>0.7 → 0.0</code> 线性衰减，不等到烧焦起火就有每帧连续负梯度催厨师出锅。</li>
+            <li><strong>Top-k 需求截断</strong>：若所有订单合计只需 2 份海苔，场上多拿的第 3 份海苔势能严格为 <code>0</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Scenario Walkthrough Simulator -->
+  <section id="scenarios">
+    <h2><span class="sec-num">3</span>典型实战剧本账本模拟（对比“开塑形” vs “仅原生分”）</h2>
+    <div class="card">
+      <div class="tabs" id="scenTabs">
+        <button class="tab-btn active" data-sc="sushi" type="button">剧本 A：完整三原料寿司 (+80分交单)</button>
+        <button class="tab-btn" data-sc="fire" type="button">剧本 B：米锅过熟 → 着火 → 扑灭救场</button>
+        <button class="tab-btn" data-sc="hoard" type="button">剧本 C：防囤积（连拿 5 片海苔）</button>
+        <button class="tab-btn" data-sc="plate" type="button">剧本 D：拆盘 vs 凑齐完整寿司盘</button>
+      </div>
+      <div class="muted" id="scenDesc" style="margin-bottom:10px;"></div>
+
+      <div class="grid-2">
+        <div>
+          <div class="legend">
+            <span class="legend-item"><span class="sq" style="background:var(--accent)"></span>当前势能 Φ(s)</span>
+            <span class="legend-item"><span class="sq" style="background:var(--ok)"></span>累计总奖励 Σ(r_score + r_shape)</span>
+            <span class="legend-item"><span class="sq" style="background:var(--warn)"></span>累计原生分 Σ r_score（关塑形）</span>
+          </div>
+          <svg class="chart-svg" id="chartScen" viewBox="0 0 560 285"></svg>
+          <div class="callout" id="scenTakeaway"></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="num">阶段</th>
+                <th>动作 / 关键事件</th>
+                <th class="num">Φ(s')</th>
+                <th class="num">r_score</th>
+                <th class="num">r_shape</th>
+                <th class="num">本步总奖</th>
+                <th class="num">PPO(×0.01)</th>
+              </tr>
+            </thead>
+            <tbody id="scenTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Interactive Potential Sandbox -->
+  <section id="sandbox">
+    <h2><span class="sec-num">4</span>交互式势函数 <code>Φ(s)</code> 实时沙盒计算器</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0;">自由调整超参、当前订单需求、场上食材状态与着火工作台数，实时观察 <code>potential()</code> 的 top-k 截断匹配过程与最终 <code>Φ(s)</code>。</p>
+
+      <div class="ctrl-grid" style="margin-bottom:14px;">
+        <div class="ctrl-box">
+          <label><span>points_per_unit</span><span class="mono" id="lblPPU">10.0</span></label>
+          <input id="inpPPU" type="number" step="1" value="10" min="0" max="50"/>
+        </div>
+        <div class="ctrl-box">
+          <label><span>fire_points</span><span class="mono" id="lblFP">20.0</span></label>
+          <input id="inpFP" type="number" step="5" value="20" min="0" max="100"/>
+        </div>
+        <div class="ctrl-box">
+          <label><span>当前着火工作台数 (onFire)</span><span class="mono" id="lblFires">0</span></label>
+          <input id="inpFires" type="number" step="1" value="0" min="0" max="12"/>
+        </div>
+        <div class="ctrl-box">
+          <label><span>订单需求：海苔 / 米 / 鱼 / 黄瓜</span></label>
+          <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px;">
+            <input id="needSeaweed" type="number" min="0" max="5" value="2" title="海苔需求"/>
+            <input id="needRice" type="number" min="0" max="5" value="2" title="米需求"/>
+            <input id="needFish" type="number" min="0" max="5" value="1" title="鱼需求"/>
+            <input id="needCuc" type="number" min="0" max="5" value="1" title="黄瓜需求"/>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h3 style="margin:0;">场上食材清单（点击增删或改状态）</h3>
+            <div style="display:flex; gap:6px;">
+              <button class="btn" id="btnAddItem" type="button">+ 添加食材</button>
+              <button class="btn" id="btnResetSandbox" type="button">重置示例</button>
+            </div>
+          </div>
+          <div id="sandboxItems"></div>
+        </div>
+        <div>
+          <h3>实时 <code>potential(snapshot)</code> 拆解</h3>
+          <div class="grid-3" style="margin-bottom:12px;">
+            <div class="stat-card" style="border-top-color:var(--ok); padding:10px 12px;">
+              <div class="stat-label">有效进度得分</div>
+              <div class="stat-value mono" id="sbProgPts" style="font-size:19px;">0.0</div>
+              <div class="stat-sub" id="sbProgSum">进度和 0.00</div>
+            </div>
+            <div class="stat-card" style="border-top-color:var(--bad); padding:10px 12px;">
+              <div class="stat-label">着火扣分</div>
+              <div class="stat-value mono" id="sbFirePts" style="font-size:19px;">0.0</div>
+              <div class="stat-sub" id="sbFireSub">0 个着火台</div>
+            </div>
+            <div class="stat-card" style="border-top-color:var(--accent); padding:10px 12px;">
+              <div class="stat-label">最终势能 Φ(s)</div>
+              <div class="stat-value mono" id="sbTotalPhi" style="font-size:19px;">0.0</div>
+              <div class="stat-sub" id="sbPpoScale">PPO 尺度: 0.000</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>食材</th>
+                  <th class="num">订单需求 k</th>
+                  <th>场上全部候选进度（降序）</th>
+                  <th class="num">取前 k 项和</th>
+                  <th class="num">贡献分</th>
+                </tr>
+              </thead>
+              <tbody id="sbBreakdownBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. PPO Details & Practical Notes -->
+  <section id="ppo-details">
+    <h2><span class="sec-num">5</span>PPO 接入细节、已知边界与 BC→PPO 实战建议</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>5.1 <code>ppo.py</code> 里的 4 个关键数值处理</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>机制</th><th>默认参数</th><th>源码行为与作用</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>奖励缩放</strong></td>
+                <td class="mono">reward_scale = 0.01</td>
+                <td>所有步统一乘 <code>0.01</code>（交单 +80 → 0.80，着火 −20 → −0.20），稳定价值头目标尺度与梯度。</td>
+              </tr>
+              <tr>
+                <td><strong>自然终止</strong></td>
+                <td class="mono">terminated = True</td>
+                <td>生存模式时间耗尽时，<code>Shaper.step</code> 强制 <code>Φ(s_T)=0</code>，GAE 中 <code>nonterminal = 0</code> 不自举。</td>
+              </tr>
+              <tr>
+                <td><strong>超时截断自举</strong></td>
+                <td class="mono">max_episode_steps = 3000</td>
+                <td>约 5 分钟触发 <code>truncated</code>；保留真实 <code>Φ</code>，并用 <code>r += γ·V(s_final)</code> 补齐后续回报，避免“打得好反而被当成输”。</td>
+              </tr>
+              <tr>
+                <td><strong>掉线占位隔离</strong></td>
+                <td class="mono">valid = obs_valid &amp; ~failed</td>
+                <td>加载中/掉线步标记为无效：不计步数、优势置 0，且 GAE 递推在无效步处断开，不污染前序样本。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>5.2 面向当前 BC→PPO（中位 5,402 分）的边界分析与建议</h3>
+        <ul style="margin:0; padding-left:18px; font-size:13.5px;">
+          <li style="margin-bottom:8px;">
+            <span class="pill ok">建议保留塑形</span> <strong>当前阶段不要 <code>--no-shaping</code></strong>：原生分数对“过熟 120 帧”和“扑灭大火瞬间”全为 <code>0</code> 反馈；开着势函数能立刻给<strong>及时端锅</strong>与<strong>转向灭火</strong>提供零延迟强梯度，极大加速 4 实例真机收敛。
+          </li>
+          <li style="margin-bottom:8px;">
+            <span class="pill warn">已知未显式塑形项</span> <strong>烧焦锅本身（<code>BURNT</code>）占灶台</strong>、<strong>双厨面对面碰撞停滞</strong>没有额外显式扣分：它们依赖真实时间机会成本（正常每 ~40 步交单 `+80`，卡住或少一口锅直接损失后续大额回报）被 PPO 隐式惩罚。
+          </li>
+          <li style="margin-bottom:8px;">
+            <span class="pill info">截断步数可按需放宽</span> 当前模型在生存模式已能打到 <code>7,500+</code> 步，<code>max_episode_steps=3000</code> 虽靠 <code>V(s_final)</code> 合法自举，但若想让 PPO 亲历后期高频高倍率节奏，可设 <code>--max-episode-steps 6000</code>。
+          </li>
+          <li>
+            <span class="pill info">后期冲刺再关塑形</span> 等 PPO 把均分拉稳到 <code>7,500+</code> 且基本零起火死锁后，若想冲刺 <code>9,000+</code> 极限连击速度，再视情况切 <code>--no-shaping</code> 做纯真实分数精调。
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const tipEl = document.getElementById("tooltip");
+function showTip(evt, html) {
+  tipEl.innerHTML = html;
+  tipEl.style.display = "block";
+  const pad = 14;
+  let x = evt.clientX + pad, y = evt.clientY + pad;
+  const r = tipEl.getBoundingClientRect();
+  if (x + r.width > window.innerWidth - 8) x = evt.clientX - r.width - pad;
+  if (y + r.height > window.innerHeight - 8) y = evt.clientY - r.height - pad;
+  tipEl.style.left = x + "px";
+  tipEl.style.top = y + "px";
+}
+function hideTip() { tipEl.style.display = "none"; }
+
+document.getElementById("themeToggle").onclick = () => {
+  const h = document.documentElement;
+  const dark = h.getAttribute("data-theme") === "dark";
+  h.setAttribute("data-theme", dark ? "light" : "dark");
+  document.getElementById("themeToggle").textContent = dark ? "切换深色主题" : "切换浅色主题";
+};
+
+// ==================== Section 2: Stage Value Curves ====================
+const ING_CURVES = {
+  rice: {
+    name: "米 (SushiRice)",
+    color: "#2563eb",
+    pts: [
+      { x: 0,   lbl: "生米",         v: 0.2, desc: "ready（待下锅）= 0.20" },
+      { x: 18,  lbl: "刚下锅 0%",    v: 0.4, desc: "cooking p=0.0 → 0.40" },
+      { x: 45,  lbl: "煮熟 100%",    v: 0.7, desc: "cooking p=1.0 → 0.70（峰值！）" },
+      { x: 60,  lbl: "过熟 1.5×",    v: 0.35, desc: "OverDoing p=0.5 → 0.35（失血一半）" },
+      { x: 75,  lbl: "烧焦 2.0×",    v: 0.0, desc: "Ruined / burnt → 0.00（彻底归零）" },
+      { x: 88,  lbl: "盛入半成品盘", v: 0.8, desc: "若及时盛盘（半成品）= 0.7 + 0.1 = 0.80" },
+      { x: 100, lbl: "完整寿司盘",   v: 1.0, desc: "完整匹配订单 = 1.00（10 分）" }
+    ]
+  },
+  fish: {
+    name: "鱼 / 虾 / 黄瓜",
+    color: "#0891b2",
+    pts: [
+      { x: 0,   lbl: "生鱼刚拿",     v: 0.3, desc: "raw p=0.0 → 0.30" },
+      { x: 25,  lbl: "切菜 50%",     v: 0.45, desc: "raw p=0.5 → 0.45" },
+      { x: 50,  lbl: "切好 100%",    v: 0.6, desc: "ready（切好）→ 0.60" },
+      { x: 75,  lbl: "半成品盘",     v: 0.7, desc: "匹配某单半成品盘 = 0.6 + 0.1 = 0.70" },
+      { x: 100, lbl: "完整寿司盘",   v: 1.0, desc: "完整匹配订单 = 1.00（10 分）" }
+    ]
+  },
+  potato: {
+    name: "土豆 / 鸡肉（切+炸）",
+    color: "#d97706",
+    pts: [
+      { x: 0,   lbl: "生料",         v: 0.2, desc: "raw p=0.0 → 0.20" },
+      { x: 20,  lbl: "切好",         v: 0.4, desc: "ready（切好待炸）→ 0.40" },
+      { x: 30,  lbl: "下油锅 0%",    v: 0.5, desc: "cooking p=0.0 → 0.50" },
+      { x: 52,  lbl: "炸熟 100%",    v: 0.8, desc: "cooking p=1.0 → 0.80" },
+      { x: 72,  lbl: "炸焦 2.0×",    v: 0.0, desc: "OverDoing→Ruined = 0.8→0.00" },
+      { x: 86,  lbl: "半成品盘",     v: 0.9, desc: "及时捞出装半成品盘 = 0.8 + 0.1 = 0.90" },
+      { x: 100, lbl: "完整订单盘",   v: 1.0, desc: "完整匹配订单 = 1.00（10 分）" }
+    ]
+  },
+  seaweed: {
+    name: "海苔 (Seaweed)",
+    color: "#059669",
+    pts: [
+      { x: 0,   lbl: "未拿",         v: 0.0, desc: "尚未取出 = 0.00" },
+      { x: 35,  lbl: "拿到海苔",     v: 0.5, desc: "ready（免切免煮）= 0.50" },
+      { x: 70,  lbl: "放半成品盘",   v: 0.6, desc: "半成品盘 = 0.5 + 0.1 = 0.60" },
+      { x: 100, lbl: "完整寿司盘",   v: 1.0, desc: "完整匹配订单 = 1.00（10 分）" }
+    ]
+  }
+};
+
+let activeIng = "rice";
+function interpCurve(pts, x) {
+  if (x <= pts[0].x) return { v: pts[0].v, lbl: pts[0].lbl };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (x <= b.x) {
+      const t = (x - a.x) / Math.max(b.x - a.x, 1e-6);
+      return { v: a.v + t * (b.v - a.v), lbl: t < 0.5 ? a.lbl : b.lbl };
+    }
+  }
+  const last = pts[pts.length - 1];
+  return { v: last.v, lbl: last.lbl };
+}
+
+function drawStageChart() {
+  const svg = document.getElementById("chartStage");
+  const W = 560, H = 255, pad = { l: 48, r: 22, t: 18, b: 42 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const spec = ING_CURVES[activeIng];
+  const sx = x => pad.l + (x / 100) * pw;
+  const sy = v => pad.t + ph - v * ph;
+
+  let html = "";
+  // Danger zone for rice/potato overcooking
+  if (activeIng === "rice" || activeIng === "potato") {
+    const x1 = sx(activeIng === "rice" ? 45 : 52);
+    const x2 = sx(activeIng === "rice" ? 75 : 72);
+    html += `<rect x="${x1}" y="${pad.t}" width="${x2 - x1}" height="${ph}" fill="var(--bad)" fill-opacity="0.10"/>`;
+    html += `<text x="${(x1 + x2) / 2}" y="${pad.t + 16}" text-anchor="middle" fill="var(--bad)" font-size="11" font-weight="700">过熟倒扣区</text>`;
+  }
+  for (let i = 0; i <= 5; i++) {
+    const v = i * 0.2, py = sy(v);
+    html += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="var(--grid-line)"/>`;
+    html += `<text x="${pad.l - 8}" y="${py + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11" class="mono">${v.toFixed(1)}</text>`;
+  }
+  // Main polyline (split cooked->plated jump with dashed hint for rice/potato)
+  const pts = spec.pts;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const isAltBranch = (activeIng === "rice" && i === 4) || (activeIng === "potato" && i === 4);
+    html += `<line x1="${sx(a.x)}" y1="${sy(a.v)}" x2="${sx(b.x)}" y2="${sy(b.v)}" stroke="${spec.color}" stroke-width="${isAltBranch ? 1.8 : 3}" ${isAltBranch ? 'stroke-dasharray="5 4" stroke-opacity="0.55"' : ""}/>`;
+  }
+  // Draw slider marker
+  const sliderVal = Number(document.getElementById("progSlider").value);
+  const cur = interpCurve(pts, sliderVal);
+  html += `<line x1="${sx(sliderVal)}" y1="${pad.t}" x2="${sx(sliderVal)}" y2="${H - pad.b}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+  html += `<circle cx="${sx(sliderVal)}" cy="${sy(cur.v)}" r="6" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
+
+  pts.forEach((p, idx) => {
+    const cx = sx(p.x), cy = sy(p.v);
+    html += `<circle class="st-dot" data-idx="${idx}" cx="${cx}" cy="${cy}" r="4.5" fill="${spec.color}" stroke="var(--surface)" stroke-width="1.5" style="cursor:pointer"/>`;
+    html += `<text x="${cx}" y="${H - (idx % 2 === 0 ? 22 : 8)}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">${p.lbl}</text>`;
+  });
+  svg.innerHTML = html;
+
+  const ppu = Number(document.getElementById("inpPPU")?.value || 10);
+  document.getElementById("progReadout").textContent =
+    `val=${cur.v.toFixed(2)} | ${(cur.v * ppu).toFixed(1)}分 (PPO ${(cur.v * ppu * 0.01).toFixed(3)})`;
+
+  svg.querySelectorAll(".st-dot").forEach(dot => {
+    dot.addEventListener("mousemove", evt => {
+      const p = pts[Number(dot.dataset.idx)];
+      showTip(evt, `<strong>${spec.name} · ${p.lbl}</strong><br/>${p.desc}<br/>折合势能: <strong class="mono">${(p.v * 10).toFixed(1)} 分</strong>`);
+    });
+    dot.addEventListener("mouseleave", hideTip);
+  });
+}
+
+document.querySelectorAll("#ingTabs .tab-btn").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#ingTabs .tab-btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  activeIng = b.dataset.ing;
+  drawStageChart();
+});
+document.getElementById("progSlider").oninput = drawStageChart;
+
+// ==================== Section 3: Scenarios ====================
+const SCENARIOS = {
+  sushi: {
+    desc: "演示一道完整三原料寿司（海苔 + 熟米 + 切鱼）在 4× 连击下拿到 +80 分交单的逐段账本（为便于阅读，每段按单步 γ=0.99 结算）。",
+    takeaway: "<strong>总账验证：</strong>加工阶段提前通过势函数发放约 <code>+29.5</code> 分，交单瞬间游戏给 <code>+80</code>、势能回收 <code>−30</code> = 净得 <code>+50</code> 分，全流程累计 <strong><code>+79.5</code> 分 ≈ 真实得分 <code>+80</code> 分</strong>！既大幅压缩信用分配延迟，又不改变真实总收益。",
+    steps: [
+      { act: "开局空场（订单要海苔+米+鱼）", phi: 0.0,  score: 0 },
+      { act: "拿出一片海苔 (0→0.5)",       phi: 5.0,  score: 0 },
+      { act: "拿米放入锅中 (0→0.4)",       phi: 9.0,  score: 0 },
+      { act: "米煮熟 100% (0.4→0.7)",      phi: 12.0, score: 0 },
+      { act: "拿生鱼放到砧板 (0→0.3)",     phi: 15.0, score: 0 },
+      { act: "鱼切好 100% (0.3→0.6)",      phi: 18.0, score: 0 },
+      { act: "海苔+熟米入半成品盘 (+0.2)", phi: 20.0, score: 0 },
+      { act: "放入切鱼凑齐完整寿司！",     phi: 30.0, score: 0 },
+      { act: "送入出菜口（交单 +80 分）",  phi: 0.0,  score: 80 }
+    ]
+  },
+  fire: {
+    desc: "对比“开塑形”与“关塑形”在锅过熟→烧焦→着火→扑灭全过程中的奖励差异：关塑形时全程是 0 直线，开塑形则提供极其锐利的防焦与灭火梯度。",
+    takeaway: "<strong>为什么 BC→PPO 强烈建议开塑形？</strong>图中黄线（仅原生分）全程死死贴在 <code>0</code>，PPO 完全看不出“过熟不好”和“灭火是对的”；而绿线在过熟期连续失血 <code>−7</code> 分、着火瞬间猛砸 <code>−20</code> 分、扑灭瞬间立刻奖励 <code>+20</code> 分！",
+    steps: [
+      { act: "米刚煮熟 (1.0× cookingTime)", phi: 7.0,   score: 0 },
+      { act: "没端锅，过熟 1.3×",           phi: 4.9,   score: 0 },
+      { act: "继续拖延，过熟 1.7×",         phi: 2.1,   score: 0 },
+      { act: "彻底烧焦 (2.0×) + 灶台起火！",phi: -20.0, score: 0 },
+      { act: "未及时灭火，蔓延至相邻台面",  phi: -40.0, score: 0 },
+      { act: "拿灭火器喷灭第 1 处火源",     phi: -20.0, score: 0 },
+      { act: "转头喷灭第 2 处火源（清零）", phi: 0.0,   score: 0 }
+    ]
+  },
+  hoard: {
+    desc: "当前所有订单合计只需要 2 片海苔，测试厨师连拿 5 片海苔时的势能变化（验证 top-k 需求截断防刷分）。",
+    takeaway: "<strong>严格防囤积：</strong>第 1、2 片海苔满足订单需求各给 <code>+5</code> 分；第 3、4、5 片超出总需求 <code>need[Seaweed]=2</code>，被 <code>sorted(values, reverse=True)[:need]</code> 截断，<strong>后续无论搬多少片全都是 0 分</strong>。",
+    steps: [
+      { act: "空场（所有订单共需 2 片海苔）", phi: 0.0,  score: 0 },
+      { act: "拿第 1 片海苔（命中 top-2）",   phi: 5.0,  score: 0 },
+      { act: "拿第 2 片海苔（命中 top-2）",   phi: 10.0, score: 0 },
+      { act: "多拿第 3 片海苔（超额截断）",   phi: 10.0, score: 0 },
+      { act: "多拿第 4 片海苔（超额截断）",   phi: 10.0, score: 0 },
+      { act: "多拿第 5 片海苔（超额截断）",   phi: 10.0, score: 0 }
+    ]
+  },
+  plate: {
+    desc: "对比“把海苔、熟米、切鱼分别放在 3 个不同盘子” vs “合进同一个盘子完成订单”的奖励差距。",
+    takeaway: "<strong>引导高效合盘：</strong>3 样菜已经备齐（Φ=18）后，分别装进 3 个半成品盘总计只多给 <code>+3</code> 分；但只要把它们合成同一盘完整寿司，3 样菜瞬间全部跃升到 <code>1.0</code>，额外爆发 <strong><code>+9</code> 分</strong>！",
+    steps: [
+      { act: "海苔+熟米+切鱼均已在台面备齐", phi: 18.0, score: 0 },
+      { act: "海苔单独放进盘 A (+0.1)",      phi: 19.0, score: 0 },
+      { act: "熟米单独放进盘 B (+0.1)",      phi: 20.0, score: 0 },
+      { act: "切鱼单独放进盘 C (+0.1)",      phi: 21.0, score: 0 },
+      { act: "把三样合进同一个完整寿司盘！", phi: 30.0, score: 0 }
+    ]
+  }
+};
+
+let activeScen = "sushi";
+function renderScenario() {
+  const sc = SCENARIOS[activeScen];
+  const gamma = 0.99;
+  document.getElementById("scenDesc").textContent = sc.desc;
+  document.getElementById("scenTakeaway").innerHTML = sc.takeaway;
+
+  const computed = [];
+  let cumTot = 0, cumScore = 0;
+  for (let i = 0; i < sc.steps.length; i++) {
+    const s = sc.steps[i];
+    const rShape = i === 0 ? 0 : gamma * s.phi - sc.steps[i - 1].phi;
+    const rTot = s.score + rShape;
+    cumTot += rTot;
+    cumScore += s.score;
+    computed.push({ idx: i, ...s, rShape, rTot, cumTot, cumScore });
+  }
+
+  const fmtSign = v => (v > 1e-6 ? "+" : "") + v.toFixed(2);
+  const clsSign = v => v > 1e-6 ? "num mono pos" : (v < -1e-6 ? "num mono neg" : "num mono neu");
+  document.getElementById("scenTableBody").innerHTML = computed.map(r => `
+    <tr>
+      <td class="num mono">${r.idx}</td>
+      <td>${r.act}</td>
+      <td class="num mono">${r.phi.toFixed(1)}</td>
+      <td class="${clsSign(r.score)}">${r.score === 0 ? "0" : "+" + r.score}</td>
+      <td class="${clsSign(r.rShape)}">${r.idx === 0 ? "—" : fmtSign(r.rShape)}</td>
+      <td class="${clsSign(r.rTot)}">${r.idx === 0 ? "—" : fmtSign(r.rTot)}</td>
+      <td class="num mono">${r.idx === 0 ? "—" : (r.rTot * 0.01).toFixed(3)}</td>
+    </tr>
+  `).join("");
+
+  // Draw chart
+  const svg = document.getElementById("chartScen");
+  const W = 560, H = 285, pad = { l: 50, r: 20, t: 16, b: 32 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const allY = computed.flatMap(r => [r.phi, r.cumTot, r.cumScore]);
+  let yMin = Math.min(0, ...allY), yMax = Math.max(10, ...allY);
+  const ym = (yMax - yMin) * 0.1;
+  yMin -= ym; yMax += ym;
+  const n = computed.length;
+  const sx = i => pad.l + (i / Math.max(n - 1, 1)) * pw;
+  const sy = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+  let html = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = yMin + (i / 4) * (yMax - yMin), py = sy(v);
+    html += `<line x1="${pad.l}" y1="${py}" x2="${W - pad.r}" y2="${py}" stroke="var(--grid-line)"/>`;
+    html += `<text x="${pad.l - 8}" y="${py + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11" class="mono">${v.toFixed(0)}</text>`;
+  }
+  // Zero line
+  const y0 = sy(0);
+  html += `<line x1="${pad.l}" y1="${y0}" x2="${W - pad.r}" y2="${y0}" stroke="var(--border-strong)" stroke-width="1.4"/>`;
+
+  for (let i = 0; i < n; i++) {
+    const px = sx(i);
+    html += `<line x1="${px}" y1="${pad.t}" x2="${px}" y2="${H - pad.b}" stroke="var(--grid-line)" stroke-dasharray="3 3"/>`;
+    html += `<text x="${px}" y="${H - 10}" text-anchor="middle" fill="var(--text-muted)" font-size="11" class="mono">t=${i}</text>`;
+  }
+
+  const lines = [
+    { key: "phi",      color: "var(--accent)", dash: "5 4", w: 2.2, name: "当前势能 Φ(s)" },
+    { key: "cumScore", color: "var(--warn)",   dash: "",    w: 2.2, name: "累计原生分 Σr_score" },
+    { key: "cumTot",   color: "var(--ok)",     dash: "",    w: 3.0, name: "累计总奖励 Σr_total" }
+  ];
+  for (const l of lines) {
+    const d = computed.map((r, i) => `${i === 0 ? "M" : "L"}${sx(i).toFixed(1)},${sy(r[l.key]).toFixed(1)}`).join(" ");
+    html += `<path d="${d}" fill="none" stroke="${l.color}" stroke-width="${l.w}" ${l.dash ? `stroke-dasharray="${l.dash}"` : ""}/>`;
+    computed.forEach((r, i) => {
+      html += `<circle cx="${sx(i).toFixed(1)}" cy="${sy(r[l.key]).toFixed(1)}" r="3.4" fill="${l.color}" stroke="var(--surface)" stroke-width="1.2"/>`;
+    });
+  }
+  const colW = pw / Math.max(n - 1, 1);
+  for (let i = 0; i < n; i++) {
+    const cx = sx(i), rx = Math.max(pad.l, cx - colW / 2), rw = Math.min(W - pad.r, cx + colW / 2) - rx;
+    html += `<rect class="sc-col" data-i="${i}" x="${rx}" y="${pad.t}" width="${rw}" height="${ph}" fill="transparent" style="cursor:crosshair"/>`;
+  }
+  svg.innerHTML = html;
+
+  svg.querySelectorAll(".sc-col").forEach(rect => {
+    rect.addEventListener("mousemove", evt => {
+      const r = computed[Number(rect.dataset.i)];
+      showTip(evt, `
+        <div style="font-weight:800;margin-bottom:4px;border-bottom:1px solid rgba(148,163,184,0.35);padding-bottom:3px;">t=${r.idx} · ${r.act}</div>
+        <div>Φ(s): <strong class="mono">${r.phi.toFixed(1)}</strong></div>
+        <div>本步 r_shape: <strong class="mono">${fmtSign(r.rShape)}</strong> | r_score: <strong class="mono">${r.score}</strong></div>
+        <div>累计总奖励: <strong class="mono">${fmtSign(r.cumTot)}</strong> (仅原生分 ${r.cumScore})</div>
+      `);
+    });
+    rect.addEventListener("mouseleave", hideTip);
+  });
+}
+
+document.querySelectorAll("#scenTabs .tab-btn").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#scenTabs .tab-btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  activeScen = b.dataset.sc;
+  renderScenario();
+});
+
+// ==================== Section 4: Interactive Potential Sandbox ====================
+const STAGE_OPTIONS = {
+  Seaweed: [
+    { id: "ready",   lbl: "海苔 (ready: 0.5)",       v: 0.5 },
+    { id: "partial", lbl: "半成品盘 (0.6)",          v: 0.6 },
+    { id: "plated",  lbl: "完整订单盘 (1.0)",        v: 1.0 }
+  ],
+  SushiRice: [
+    { id: "ready",    lbl: "生米待煮 (0.2)",         v: 0.2 },
+    { id: "cook50",   lbl: "锅中煮 50% (0.55)",      v: 0.55 },
+    { id: "cooked",   lbl: "刚煮熟 100% (0.7)",      v: 0.7 },
+    { id: "over50",   lbl: "过熟 1.5× (0.35)",       v: 0.35 },
+    { id: "burnt",    lbl: "烧焦 Ruined (0.0)",      v: 0.0 },
+    { id: "partial",  lbl: "半成品盘 (0.8)",         v: 0.8 },
+    { id: "plated",   lbl: "完整订单盘 (1.0)",       v: 1.0 }
+  ],
+  SushiFish: [
+    { id: "raw0",     lbl: "生鱼 (0.3)",             v: 0.3 },
+    { id: "raw50",    lbl: "切半 50% (0.45)",        v: 0.45 },
+    { id: "ready",    lbl: "切好鱼片 (0.6)",         v: 0.6 },
+    { id: "partial",  lbl: "半成品盘 (0.7)",         v: 0.7 },
+    { id: "plated",   lbl: "完整订单盘 (1.0)",       v: 1.0 }
+  ],
+  Cucumber: [
+    { id: "raw0",     lbl: "生黄瓜 (0.3)",           v: 0.3 },
+    { id: "ready",    lbl: "切好黄瓜 (0.6)",         v: 0.6 },
+    { id: "partial",  lbl: "半成品盘 (0.7)",         v: 0.7 },
+    { id: "plated",   lbl: "完整订单盘 (1.0)",       v: 1.0 }
+  ]
+};
+const NODE_LABELS = { Seaweed: "海苔", SushiRice: "米", SushiFish: "鱼", Cucumber: "黄瓜" };
+
+const DEFAULT_SANDBOX_ITEMS = [
+  { node: "Seaweed",   stage: "plated" },
+  { node: "SushiRice", stage: "plated" },
+  { node: "SushiFish", stage: "plated" },
+  { node: "Seaweed",   stage: "ready"  },
+  { node: "Seaweed",   stage: "ready"  },
+  { node: "SushiRice", stage: "cooked" },
+  { node: "Cucumber",  stage: "raw0"   }
+];
+let sbItems = DEFAULT_SANDBOX_ITEMS.map(x => ({ ...x }));
+
+function renderSandbox() {
+  const ppu = Number(document.getElementById("inpPPU").value) || 0;
+  const fp = Number(document.getElementById("inpFP").value) || 0;
+  const fires = Math.max(0, Number(document.getElementById("inpFires").value) || 0);
+  document.getElementById("lblPPU").textContent = ppu.toFixed(1);
+  document.getElementById("lblFP").textContent = fp.toFixed(1);
+  document.getElementById("lblFires").textContent = String(fires);
+
+  const needs = {
+    Seaweed: Math.max(0, Number(document.getElementById("needSeaweed").value) || 0),
+    SushiRice: Math.max(0, Number(document.getElementById("needRice").value) || 0),
+    SushiFish: Math.max(0, Number(document.getElementById("needFish").value) || 0),
+    Cucumber: Math.max(0, Number(document.getElementById("needCuc").value) || 0)
+  };
+
+  // Render editable item list
+  const box = document.getElementById("sandboxItems");
+  box.innerHTML = sbItems.map((it, idx) => {
+    const opts = STAGE_OPTIONS[it.node];
+    return `
+      <div class="item-row">
+        <select data-idx="${idx}" data-field="node" style="width:110px; padding:4px 6px; border-radius:6px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text);">
+          ${Object.keys(NODE_LABELS).map(k => `<option value="${k}" ${k === it.node ? "selected" : ""}>${NODE_LABELS[k]}</option>`).join("")}
+        </select>
+        <select data-idx="${idx}" data-field="stage" style="flex:1; min-width:165px; padding:4px 6px; border-radius:6px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text);">
+          ${opts.map(o => `<option value="${o.id}" ${o.id === it.stage ? "selected" : ""}>${o.lbl}</option>`).join("")}
+        </select>
+        <button class="btn" data-del="${idx}" type="button" style="padding:4px 9px;">删除</button>
+      </div>
+    `;
+  }).join("");
+
+  box.querySelectorAll("select").forEach(sel => {
+    sel.onchange = () => {
+      const idx = Number(sel.dataset.idx);
+      if (sel.dataset.field === "node") {
+        sbItems[idx].node = sel.value;
+        sbItems[idx].stage = STAGE_OPTIONS[sel.value][0].id;
+      } else {
+        sbItems[idx].stage = sel.value;
+      }
+      renderSandbox();
+    };
+  });
+  box.querySelectorAll("[data-del]").forEach(btn => {
+    btn.onclick = () => {
+      sbItems.splice(Number(btn.dataset.del), 1);
+      renderSandbox();
+    };
+  });
+
+  // Compute potential() exact top-k logic
+  const byNode = { Seaweed: [], SushiRice: [], SushiFish: [], Cucumber: [] };
+  for (const it of sbItems) {
+    const found = STAGE_OPTIONS[it.node].find(o => o.id === it.stage);
+    byNode[it.node].push(found ? found.v : 0);
+  }
+
+  let totalProg = 0;
+  const rowsHtml = Object.keys(NODE_LABELS).map(node => {
+    const vals = byNode[node].slice().sort((a, b) => b - a);
+    const k = needs[node];
+    const kept = vals.slice(0, k);
+    const dropped = vals.slice(k);
+    const s = kept.reduce((a, b) => a + b, 0);
+    totalProg += s;
+    const chips = [
+      ...kept.map(v => `<span class="pill ok mono">${v.toFixed(2)}</span>`),
+      ...dropped.map(v => `<span class="pill warn mono" style="text-decoration:line-through;opacity:.75" title="超出订单需求被截断">${v.toFixed(2)}</span>`)
+    ].join(" ") || `<span class="muted">无</span>`;
+    return `
+      <tr>
+        <td><strong>${NODE_LABELS[node]}</strong></td>
+        <td class="num mono">${k}</td>
+        <td>${chips}</td>
+        <td class="num mono">${s.toFixed(2)}</td>
+        <td class="num mono pos">+${(s * ppu).toFixed(1)}</td>
+      </tr>
+    `;
+  }).join("");
+
+  const progPts = totalProg * ppu;
+  const firePts = fires * fp;
+  const phi = progPts - firePts;
+  document.getElementById("sbBreakdownBody").innerHTML = rowsHtml;
+  document.getElementById("sbProgPts").textContent = "+" + progPts.toFixed(1);
+  document.getElementById("sbProgSum").textContent = `进度和 ${totalProg.toFixed(2)}`;
+  document.getElementById("sbFirePts").textContent = firePts > 0 ? "-" + firePts.toFixed(1) : "0.0";
+  document.getElementById("sbFireSub").textContent = `${fires} 个着火台`;
+  document.getElementById("sbTotalPhi").textContent = (phi >= 0 ? "+" : "") + phi.toFixed(1);
+  document.getElementById("sbPpoScale").textContent = `PPO 尺度: ${(phi * 0.01).toFixed(3)}`;
+}
+
+["inpPPU", "inpFP", "inpFires", "needSeaweed", "needRice", "needFish", "needCuc"].forEach(id => {
+  document.getElementById(id).oninput = () => { renderSandbox(); drawStageChart(); };
+});
+document.getElementById("btnAddItem").onclick = () => {
+  sbItems.push({ node: "Seaweed", stage: "ready" });
+  renderSandbox();
+};
+document.getElementById("btnResetSandbox").onclick = () => {
+  sbItems = DEFAULT_SANDBOX_ITEMS.map(x => ({ ...x }));
+  document.getElementById("inpPPU").value = 10;
+  document.getElementById("inpFP").value = 20;
+  document.getElementById("inpFires").value = 0;
+  document.getElementById("needSeaweed").value = 2;
+  document.getElementById("needRice").value = 2;
+  document.getElementById("needFish").value = 1;
+  document.getElementById("needCuc").value = 1;
+  renderSandbox();
+  drawStageChart();
+};
+
+drawStageChart();
+renderScenario();
+renderSandbox();
+</script>
+</body>
+</html>
