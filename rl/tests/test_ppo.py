@@ -250,3 +250,20 @@ def test_bc_warmstart_value_warmup_and_kl_anchor(tmp_path):
     envs_bb.close()
     for k, v in wm.backbone.state_dict().items():
         assert torch.equal(v, t_bb.net.backbone.state_dict()[k])
+
+
+def test_target_kl_early_stopping(tmp_path):
+    """验证 target_kl 早停保险丝会在大步长更新时触发并记录 kl_stop=1.0。"""
+    snapshots = [_load(p) for p in FIXTURES]
+    games = [FakeGame(snapshots), FakeGame(snapshots)]
+    envs = make_vector_env([("127.0.0.1", g.port) for g in games], asynchronous=False, levels=(7,), max_episode_steps=3)
+    cfg = PPOConfig(
+        total_steps=6, rollout_steps=4, epochs=6, minibatch_size=2, max_episode_steps=3,
+        save_every=10, device="cpu", d_model=32, n_layers=1, lr=1e-2, target_kl=1e-5,
+    )
+    trainer = Trainer(envs, cfg, tmp_path)
+    trainer.train()
+    envs.close()
+    rows = list(csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8")))
+    assert len(rows) >= 1
+    assert float(rows[0]["kl_stop"]) == 1.0

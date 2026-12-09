@@ -60,6 +60,7 @@ class PPOConfig:
     value_warmup_lr: float = 3e-4    # value 预热阶段 value_head 的学习率
     bc_kl_coef: float = 0.0          # 相对初始 BC 策略的解析 KL 正则系数（0 = 关闭）
     bc_kl_decay_steps: int = 0       # >0 时在这么多环境步内把 bc_kl_coef 线性衰减至 0
+    target_kl: float = 0.0           # >0 时启用 KL 早停：单批 approx_kl > 1.5 * target_kl 立即中止本轮剩余更新
 
 
 ALL_OFFLINE_SLEEP = 0.1  # 所有游戏都离线时每步等多久（只有全部离线才等，见 train）
@@ -361,7 +362,10 @@ class Trainer:
         self.net.train()
         sums = {"pg_loss": 0.0, "v_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0, "clip_frac": 0.0, "bc_kl": 0.0}
         count = 0
+        kl_stopped = False
         for _ in range(cfg.epochs):
+            if kl_stopped:
+                break
             for idx in torch.randperm(n, device=dev).split(cfg.minibatch_size):
                 mb = {k: v[idx] for k, v in obs.items()}
                 if in_warmup:
@@ -387,6 +391,10 @@ class Trainer:
 
                 log_ratio = new_log_prob - old_log_probs[idx]
                 ratio = log_ratio.exp()
+                mb_kl = float(((ratio - 1) - log_ratio).mean().detach().item())
+                if cfg.target_kl > 0.0 and count > 0 and mb_kl > 1.5 * cfg.target_kl:
+                    kl_stopped = True
+                    break
 
                 a = adv_t[idx]
                 pg_loss = torch.max(-a * ratio, -a * ratio.clamp(1 - cfg.clip, 1 + cfg.clip)).mean()
@@ -408,13 +416,14 @@ class Trainer:
                     sums["pg_loss"] += pg_loss.item()
                     sums["v_loss"] += v_loss.item()
                     sums["entropy"] += ent.item()
-                    sums["approx_kl"] += ((ratio - 1) - log_ratio).mean().item()
+                    sums["approx_kl"] += mb_kl
                     sums["clip_frac"] += ((ratio - 1).abs() > cfg.clip).float().mean().item()
                     sums["bc_kl"] += bc_kl.item()
                 count += 1
         self.net.eval()
-        out = {k: v / count for k, v in sums.items()}
+        out = {k: v / max(count, 1) for k, v in sums.items()}
         out["warmup"] = 1.0 if in_warmup else 0.0
+        out["kl_stop"] = 1.0 if kl_stopped else 0.0
         return out
 
     # ---------- 记录和存档 ----------
@@ -440,7 +449,7 @@ class Trainer:
             "explained_var": explained,
             **stats,
         }
-        tag = " [V-WARMUP]" if stats.get("warmup", 0.0) > 0.5 else ""
+        tag = " [V-WARMUP]" if stats.get("warmup", 0.0) > 0.5 else (" [KL-STOP]" if stats.get("kl_stop", 0.0) > 0.5 else "")
         kl_str = f" bc_kl {stats['bc_kl']:.4f}" if self.ref_net is not None else ""
         print(f"update {row['update']}{tag} step {row['step']}: ep_score {row['ep_score']:+.1f} "
               f"(last {len(self.ep_scores)}), phi mean {row['ep_phi_mean']:.1f} max {row['ep_phi_max']:.1f}, "
